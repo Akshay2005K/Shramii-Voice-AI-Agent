@@ -1,0 +1,79 @@
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+Language = Literal["English", "Hindi"]
+Step = Literal["menu", "problem", "landmark", "time", "cancelled", "done"]
+
+
+class Customer(BaseModel):
+    id: str
+    name: str
+    area: str
+    language: Language | None = None
+
+
+class Visit(BaseModel):
+    id: str
+    customer_id: str
+    customer: str
+    area: str
+    language: Language | None
+    appliance: str
+    hour: int = Field(ge=0, le=22)
+
+
+class Technician(BaseModel):
+    id: str
+    name: str
+
+
+class Assignment(BaseModel):
+    visit_id: str
+    technician_id: str
+    hour: int
+    reason: str
+
+
+class Escalation(BaseModel):
+    visit_id: str
+    reason: str
+
+
+class VisitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    visit_id: str = Field(pattern=r"^SR-[0-9]{4}$")
+
+
+class StartRequest(VisitRequest):
+    # Omit to start or resume. Supply the version being replaced for a restart.
+    restart_version: int | None = Field(default=None, ge=1)
+
+
+class ReplyRequest(VisitRequest):
+    version: int = Field(ge=1)
+    text: str = Field(min_length=1, max_length=500)
+
+    @field_validator("text")
+    @classmethod
+    def nonblank(cls, text: str) -> str:
+        if not text.strip():
+            raise ValueError("Enter a non-empty reply.")
+        return text.strip()
+
+
+class Turn(BaseModel):
+    role: Literal["agent", "customer"]
+    text: str
+    language: Language | None
+
+
+class Call(BaseModel):
+    visit_id: str
+    version: int = 0
+    language: Language | None
+    source: Literal["Booking", "Awaiting choice", "Requested", "Detected"]
+    step: Step = "menu"
+    choice: Literal["confirm", "cancel", "reschedule"] | None = None
+    details: dict[Literal["problem", "landmark", "time"], str] = Field(default_factory=dict)
+    turns: list[Turn]
