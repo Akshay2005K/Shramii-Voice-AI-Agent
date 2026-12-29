@@ -18,7 +18,7 @@ export function useCall(visitId: string) {
 
   useEffect(() => {
     let closed = false
-    let socket: WebSocket
+    let socket: WebSocket | undefined
     let retry: number
     let delay = 1000
 
@@ -26,9 +26,9 @@ export function useCall(visitId: string) {
     async function refresh() {
       try {
         const next = await api.read(visitId)
-        if (!closed && socket.readyState !== WebSocket.OPEN) accept(next)
+        if (!closed && socket?.readyState !== WebSocket.OPEN) accept(next)
       } catch {
-        if (!closed && socket.readyState !== WebSocket.OPEN) setUnavailable(true)
+        if (!closed && socket?.readyState !== WebSocket.OPEN) setUnavailable(true)
       }
     }
 
@@ -55,12 +55,25 @@ export function useCall(visitId: string) {
       }
     }
 
-    connect()
-    void refresh()
+    // StrictMode immediately cleans up its first effect. Let that happen
+    // before starting an HTTP upgrade or issuing a duplicate REST read.
+    retry = window.setTimeout(() => {
+      connect()
+      void refresh()
+    }, 0)
     return () => {
       closed = true
       window.clearTimeout(retry)
-      socket.close()
+      if (!socket) return
+      socket.onmessage = null
+      socket.onclose = null
+      // Switching visits during an upgrade must not abort Vite's handshake.
+      const previous = socket
+      if (previous.readyState === WebSocket.CONNECTING) {
+        previous.onopen = () => previous.close(1000)
+      } else if (previous.readyState === WebSocket.OPEN) {
+        previous.close(1000)
+      }
     }
   }, [visitId])
 
