@@ -25,7 +25,9 @@ def check_dashboard(browser):
     send(caller, "Hindi mein baat kijiye")
     button(caller, "1 · पुष्टि करें").click()
     send(caller, "My washing machine is leaking")
-    expect(observer.get_by_text("Which landmark is near your home?", exact=True)).to_be_visible()
+    # The closed dialog also contains the transcript. Check the visible card.
+    preview = observer.get_by_role("paragraph").filter(has_text="Which landmark is near your home?")
+    expect(preview).to_be_visible()
     send(caller, "kalikambha devi ke sannidhi hai")
     send(caller, "mere address tumko patha hai kya?")
     expect(caller.get_by_role("log")).to_contain_text("पूरा पता")
