@@ -21,7 +21,9 @@ npm.cmd run dev
 
 On later runs set `PYTHON` to the virtual environment interpreter again or activate the environment, then run `npm run dev` from `web`. On Linux or macOS, activate the virtual environment and use `python3` and `npm`.
 
-The development command starts FastAPI on 127.0.0.1:8000, waits for its health check and starts Vite. Stop an old frontend-only process with Ctrl+C before switching to this command. Open the local URL printed by Vite, normally [localhost:5173](http://localhost:5173). Search by name, appliance, booking ID or area, select a visit and click **Simulate call**. This is a rule-based text simulation. It has no telephony, model or database connection.
+The development command starts FastAPI on 127.0.0.1:8000 when available. If another process owns port 8000, FastAPI reserves a free local port and Vite forwards HTTP and WebSocket traffic to it automatically. Use the **API docs** and **Local** URLs printed by this run. An older tab may be connected to a different session.
+
+Open the local URL printed by Vite, normally [localhost:5173](http://localhost:5173). Search by name, appliance, booking ID or area, select a visit and click **Simulate call**. This is a rule-based text simulation. It has no telephony, model or database connection.
 
 To run separately, start `python -m uvicorn backend.main:app --reload` from the repository root and `npm run dev:web` from `web` in a second terminal. Set `SHRAMII_API_TARGET` in that terminal if the API is on a different port. Optional backend settings are in `backend/.env.example`. Copy it to `backend/.env` to customize the browser origin allowlist or log level. No keys are required.
 

@@ -1,8 +1,30 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { once } from "node:events"
+import { createServer } from "node:http"
 import { startStack } from "../scripts/stack.mjs"
 import { simulatorApi } from "../src/lib/api.ts"
+
+test("an existing healthy API is left alone and the UI uses its own backend", { timeout: 60000 }, async t => {
+  let hits = 0
+  const existing = createServer((_, res) => {
+    hits++
+    res.end('{"status":"ok"}')
+  })
+  existing.listen(0, "127.0.0.1")
+  await once(existing, "listening")
+  t.after(() => existing.close())
+  const apiPort = existing.address().port
+  const { server, close, target } = await startStack({ apiPort, webPort: 15174 })
+  try {
+    assert.notEqual(target, "http://127.0.0.1:" + apiPort)
+    assert.equal((await simulatorApi(server.resolvedUrls.local[0]).visits()).length, 10)
+    assert.equal(hits, 0)
+  } finally {
+    await close()
+  }
+  assert.ok(existing.listening)
+})
 
 test("Vite proxies the React client's REST and WebSocket traffic to FastAPI", { timeout: 60000 }, async t => {
   const { server, close } = await startStack({ apiPort: 18007, webPort: 15173 })
