@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #5146d8;
+  --color-ink: #18213a;
+  --font-sans: "Segoe UI", system-ui, sans-serif;
+}
+
+body {
+  @apply bg-[#f6f7fb] text-ink antialiased;
+}
+
+@layer components {
+  .panel {
+    @apply rounded-2xl border border-slate-200 bg-white shadow-xs;
+  }
+}

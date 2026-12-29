@@ -2,6 +2,20 @@
 
 An internship assignment for confirming next-day appliance repairs. The simulator uses fictional customers only. It must never place real calls.
 
+## Run the call queue
+
+Use Node.js 22.12 or later in the 22.x series. From the repository root run
+
+```sh
+cd web
+npm ci
+npm test
+npm run build
+npm run dev
+```
+
+Open the local URL printed by Vite. Filter by time, search by name, appliance, booking ID or area, then select a visit to preview the English or Hindi script. The queue uses local mock data. It has no live calling, AI or database connection yet.
+
 ## Delivery plan
 
 Each change should be independently reviewable. Run the checks for the affected component before committing. Preserve commits when merging a milestone.
