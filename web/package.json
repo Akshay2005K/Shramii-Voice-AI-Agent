@@ -7,6 +7,7 @@
     "test": "node --experimental-strip-types --test tests/queue.test.ts",
     "test:integration": "node --experimental-strip-types --test tests/api.test.mjs",
     "dev": "node scripts/dev.mjs",
+    "dev:db": "docker compose -f ../compose.yaml up -d --wait && node scripts/dev.mjs --database",
     "dev:web": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"

@@ -5,6 +5,8 @@ import { createServer } from "node:http"
 import { startStack } from "../scripts/stack.mjs"
 import { simulatorApi } from "../src/lib/api.ts"
 
+process.env.SHRAMII_STORAGE = "memory"
+
 test("an existing healthy API is left alone and the UI uses its own backend", { timeout: 60000 }, async t => {
   let hits = 0
   const existing = createServer((_, res) => {

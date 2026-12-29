@@ -23,6 +23,19 @@ jobs:
       - run: python -m pytest -q backend/tests/test_storage.py
         env:
           SHRAMII_TEST_COMPOSE: "1"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: web
+      - name: Verify persisted data through the database launcher
+        working-directory: web
+        run: |
+          npm run dev:db &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl -fsS --retry 30 --retry-delay 1 --retry-connrefused http://localhost:5173/api/health | grep '"storage":"database"'
+          curl -fsS http://localhost:5173/api/calls/SR-1001 | grep '"version":7'
       - if: always()
         run: docker compose down -v
   test:

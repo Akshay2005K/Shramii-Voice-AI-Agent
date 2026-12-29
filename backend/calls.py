@@ -75,18 +75,24 @@ def call_routes(origins, visits, calls, blocked, database) -> APIRouter:
         updated = advance(call, body.text, visits[body.visit_id])
         reason = None
         if database():
-            command = body.text.lower().rstrip(".!")
-            if command in {"do not call me again", "stop calling", "opt out"}:
+            command = body.text.lower().rstrip(".!।")
+            if command in {"do not call me again", "stop calling", "opt out", "फोन मत करो", "call mat karo"}:
                 reason = "Opt-out"
-            elif command in {"human", "talk to a human", "human agent"}:
+            elif command in {"human", "talk to a human", "human agent", "इंसान से बात करनी है"}:
                 reason = "Human requested"
             if reason:
                 updated.details = call.details.copy()
                 updated.step = "done"
-                updated.turns[-1].text = (
-                    "We will not call you again." if reason == "Opt-out"
-                    else "Your request has been sent for human review."
-                )
+                if updated.language == "Hindi":
+                    updated.turns[-1].text = (
+                        "हम आपको दोबारा फ़ोन नहीं करेंगे।" if reason == "Opt-out"
+                        else "आपका अनुरोध हमारी टीम को भेज दिया गया है।"
+                    )
+                else:
+                    updated.turns[-1].text = (
+                        "We will not call you again." if reason == "Opt-out"
+                        else "Your request has been sent for human review."
+                    )
         return await save(updated, body.text, reason)
 
     @router.websocket("/ws/calls/{visit_id}")
