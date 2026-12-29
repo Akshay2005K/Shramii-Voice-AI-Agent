@@ -14,7 +14,7 @@ const requestWords = new Set((
   "में बात बोल बोलो बोलिए कीजिए करो करें कर करनी करना सकते हैं है कृपया मुझे चाहिए भाषा बदल दीजिए"
 ).split(" "))
 const romanHindi = new Set((
-  "namaste namaskar haan nahi nahin mera meri mere mujhe hum kal aap ghar paas wala wali " +
+  "namaste namaskar haan nahi nahin mera meri mere mujhe hum kal aap aapko tumko pata patha kya ghar paas wala wali " +
   "mein hai hain hoon ho raha rahi kar kaam kharab paani pani aa rha rhi chahiye " +
   "baje subah dopahar shaam aana kijiye karna theek badal"
 ).split(" "))
@@ -22,7 +22,7 @@ const english = new Set((
   "hello hi yes please confirm cancel reschedule morning afternoon evening tomorrow today " +
   "my our the an is are has have does not isn't doesn't working leaking broken cooling " +
   "water making noise near next opposite behind beside after before between come prefer " +
-  "need want would like speak switch change time visit appointment will home it am pm lunch"
+  "need want would like speak switch change time visit appointment will home it am pm lunch you know"
 ).split(" "))
 
 export function readLanguage(text: string): { language?: Language, request: boolean } {

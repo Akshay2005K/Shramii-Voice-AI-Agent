@@ -83,3 +83,58 @@ test("ambiguous names and numbers retain the active language", () => {
   assert.equal(reply(landmark, "10–12").language, "Hindi")
   assert.equal(reply(start, "२").step, "cancelled")
 })
+
+function awaitingTime() {
+  const confirmed = reply(startCall("Hindi", "Jayanagar"), "1")
+  const problem = reply(confirmed, "Meri washing machine se paani aa raha hai")
+  return reply(problem, "kalikambha devi ke sannidhi hai")
+}
+
+test("the customer's Hinglish address question does not complete the time step", () => {
+  const before = awaitingTime()
+  const question = "mere address tumko patha hai kya?"
+  const after = reply(before, question)
+  assert.equal(after.step, "time")
+  assert.equal(after.choice, "confirm")
+  assert.deepEqual(after.details, before.details)
+  assert.equal(after.turns.at(-2)?.text, question)
+  assert.match(last(after), /Jayanagar/)
+  assert.match(last(after), /kalikambha devi ke sannidhi hai/)
+  assert.match(last(after), /पूरा पता/)
+  assert.match(last(after), /किस समय/)
+  assert.equal(finished(after), false)
+  const completed = reply(after, "कल सुबह दस बजे")
+  assert.equal(completed.details.time, "कल सुबह दस बजे")
+  assert.ok(finished(completed))
+})
+
+test("address questions use only known details and return to the pending question", () => {
+  const problem = reply(startCall("English"), "3")
+  const answer = reply(problem, "Do you know my address")
+  assert.equal(answer.step, "problem")
+  assert.match(last(answer), /full address/)
+  assert.doesNotMatch(last(answer), /undefined|Jayanagar/)
+  assert.match(last(answer), /appliance/)
+  const landmark = reply(answer, "Fridge is leaking")
+  const switched = reply(landmark, "क्या आपको मेरा पता मालूम है")
+  assert.equal(switched.language, "Hindi")
+  assert.equal(switched.step, "landmark")
+  assert.match(last(switched), /मशहूर जगह/)
+  assert.deepEqual(switched.details, { problem: "Fridge is leaking" })
+  assert.equal(reply(switched, "Do you know my address?").language, "English")
+})
+
+test("questions, vague replies and invalid times never count as a preferred slot", () => {
+  const before = awaitingTime()
+  for (const text of ["Do you have a slot at 4 PM?", "How much will it cost", "ok",
+    "maybe after lunch", "tomorrow", "near gate 3", "25:90", "99 PM", "सुबह", "nahi pata"]) {
+    const after = reply(before, text)
+    assert.equal(after.step, "time", text)
+    assert.equal(after.details.time, undefined, text)
+  }
+  for (const text of ["10 AM to 12 PM", "3pm", "14:30", "10–12", "shaam 4 baje", "११ बजे", "सुबह ९ से ११ बजे"]) {
+    const after = reply(before, text)
+    assert.equal(after.step, "done", text)
+    assert.equal(after.details.time, text)
+  }
+})

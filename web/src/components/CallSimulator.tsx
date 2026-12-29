@@ -12,7 +12,7 @@ export function CallSimulator({ visit, session, onChange }: Props) {
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState("")
-  const call = session ?? startCall(visit.language)
+  const call = session ?? startCall(visit.language, visit.area)
   const complete = finished(call)
   const latest = call.turns.at(-1)!
   const hindi = call.language === "Hindi"
@@ -69,7 +69,7 @@ export function CallSimulator({ visit, session, onChange }: Props) {
             </span>
             <Button variant="ghost" className="ml-auto px-2 text-xs" onClick={() => {
               setDraft("")
-              onChange(startCall(visit.language))
+              onChange(startCall(visit.language, visit.area))
             }}><RotateCcw size={14} aria-hidden /> Restart</Button>
           </div>
           <div ref={log} role="log" aria-label="Conversation" tabIndex={0}

@@ -1,4 +1,5 @@
 import { readLanguage, type Language } from "./language.ts"
+import { addressAnswer, hasVisitTime, questionType } from "./visitReply.ts"
 
 export const greeting = "Hello! Would you prefer English or Hindi?\nनमस्ते! आप हिंदी में बात करना चाहेंगे या अंग्रेज़ी में?"
 export const options = {
@@ -11,6 +12,8 @@ const prompts = {
     problem: "What’s wrong with your appliance?",
     landmark: "Which landmark is near your home?",
     time: "What time slot would you prefer?",
+    clarify: "Please give a time or range, for example 10 AM to 12 PM.",
+    unknown: "I can’t answer that question from the booking details.",
     done: "Thank you. I’ve recorded your details for this simulation.",
     cancelled: "Your simulated visit has been cancelled.",
     confirm: "Visit confirmed.",
@@ -21,6 +24,8 @@ const prompts = {
     problem: "आपके उपकरण में क्या समस्या है?",
     landmark: "आपके घर के पास कौन-सी मशहूर जगह है?",
     time: "आप किस समय विज़िट चाहेंगे?",
+    clarify: "कृपया समय बताइए, जैसे सुबह 10 से दोपहर 12 बजे तक।",
+    unknown: "बुकिंग की जानकारी से मैं इस सवाल का जवाब नहीं दे सकता।",
     done: "धन्यवाद। इस अभ्यास के लिए आपकी जानकारी दर्ज कर ली गई है।",
     cancelled: "इस अभ्यास में आपकी विज़िट रद्द कर दी गई है।",
     confirm: "विज़िट की पुष्टि हो गई है।",
@@ -32,6 +37,7 @@ type Detail = "problem" | "landmark" | "time"
 type Step = "menu" | Detail | "done" | "cancelled"
 type Turn = { role: "customer" | "agent", text: string, language?: Language }
 export type Call = {
+  area?: string
   language?: Language
   source: "Booking" | "Awaiting choice" | "Requested" | "Detected"
   step: Step
@@ -40,8 +46,9 @@ export type Call = {
   turns: Turn[]
 }
 
-export function startCall(preference?: Language): Call {
+export function startCall(preference?: Language, area?: string): Call {
   return {
+    area,
     language: preference,
     source: preference ? "Booking" : "Awaiting choice",
     step: "menu",
@@ -72,7 +79,14 @@ export function reply(call: Call, input: string): Call {
     let prefix = ""
     // Language-only requests repeat the unanswered question, never fill a field.
     if (!signal.request && call.language) {
-      if (call.step === "menu") {
+      const question = questionType(text)
+      if (question === "address") {
+        prefix = addressAnswer(language, call.area, call.details.landmark) + " "
+      } else if (question) {
+        prefix = messages.unknown + " "
+      } else if (call.step === "time" && !hasVisitTime(text)) {
+        prefix = messages.clarify + " "
+      } else if (call.step === "menu") {
         const key = text.replace(/[१२३]/g, digit => String("०१२३".indexOf(digit)))
         if (key === "2") {
           next.choice = "cancel"
