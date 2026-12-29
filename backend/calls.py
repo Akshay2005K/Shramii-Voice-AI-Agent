@@ -5,30 +5,42 @@ from collections import defaultdict
 import anyio
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from .data import VISITS
 from .dialogue import advance, opening
 from .models import Call, ReplyRequest, StartRequest
 
 logger = logging.getLogger("uvicorn.error.shramii.calls")
 
 
-def call_routes(origins: list[str]) -> APIRouter:
-    """One in-memory store per app. Each mutation runs without yielding on one event loop."""
+def call_routes(origins, visits, calls, blocked, database) -> APIRouter:
     router = APIRouter(prefix="/api", tags=["Simulated calls"])
-    calls = {key: opening(visit) for key, visit in VISITS.items()}
+    locks = defaultdict(asyncio.Lock)
     listeners: dict[str, set[asyncio.Queue[Call]]] = defaultdict(set)
 
     def current(visit_id: str) -> Call:
-        if visit_id not in calls:
+        if visit_id not in visits:
             raise HTTPException(404, "Visit not found.")
-        return calls[visit_id]
+        return calls.get(visit_id) or opening(visits[visit_id])
 
     def check_version(call: Call, expected: int):
         if expected != call.version:
             raise HTTPException(409, "This call changed. Check the current question before replying.")
 
-    def save(call: Call) -> Call:
-        calls[call.visit_id] = call
+    async def save(call: Call, reply=None, reason=None) -> Call:
+        visit = visits[call.visit_id]
+        async with locks[call.visit_id]:
+            check_version(current(call.visit_id), call.version - 1)
+            if visit.customer_id in blocked:
+                raise HTTPException(409, "Customer opted out of calls.")
+            db = database()
+            if db:
+                if not await anyio.to_thread.run_sync(db.save, call, reply, reason):
+                    calls.update(await anyio.to_thread.run_sync(db.snapshots))
+                    raise HTTPException(409, "Call changed. Refresh and retry.")
+                if call.source == "Requested":
+                    visits[visit.id] = visit.model_copy(update={"language": call.language})
+                if reason == "Opt-out":
+                    blocked.add(visit.customer_id)
+            calls[call.visit_id] = call
         for queue in listeners[call.visit_id]:
             # Snapshots contain all turns. A slow viewer only needs the latest one.
             if queue.full():
@@ -50,7 +62,7 @@ def call_routes(origins: list[str]) -> APIRouter:
             check_version(call, body.restart_version)
         elif call.version:
             return call
-        return save(opening(VISITS[body.visit_id], call.version + 1))
+        return await save(opening(visits[body.visit_id], call.version + 1))
 
     @router.post("/calls/respond")
     async def respond(body: ReplyRequest) -> Call:
@@ -60,12 +72,27 @@ def call_routes(origins: list[str]) -> APIRouter:
         check_version(call, body.version)
         if call.step in {"done", "cancelled"}:
             raise HTTPException(409, "Restart the completed call to reply.")
-        return save(advance(call, body.text, VISITS[body.visit_id]))
+        updated = advance(call, body.text, visits[body.visit_id])
+        reason = None
+        if database():
+            command = body.text.lower().rstrip(".!")
+            if command in {"do not call me again", "stop calling", "opt out"}:
+                reason = "Opt-out"
+            elif command in {"human", "talk to a human", "human agent"}:
+                reason = "Human requested"
+            if reason:
+                updated.details = call.details.copy()
+                updated.step = "done"
+                updated.turns[-1].text = (
+                    "We will not call you again." if reason == "Opt-out"
+                    else "Your request has been sent for human review."
+                )
+        return await save(updated, body.text, reason)
 
     @router.websocket("/ws/calls/{visit_id}")
     async def watch(socket: WebSocket, visit_id: str):
         origin = socket.headers.get("origin")
-        if visit_id not in calls or (origin and origin not in origins):
+        if visit_id not in visits or (origin and origin not in origins):
             await socket.close(code=1008)
             return
         await socket.accept()

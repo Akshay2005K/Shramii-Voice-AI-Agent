@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -11,6 +12,7 @@ class Customer(BaseModel):
     name: str
     area: str
     language: Language | None = None
+    opted_out: bool = False
 
 
 class Visit(BaseModel):
@@ -33,6 +35,8 @@ class Assignment(BaseModel):
     technician_id: str
     hour: int
     reason: str
+    service_date: date | None = None
+    finalized: bool = False
 
 
 class Escalation(BaseModel):

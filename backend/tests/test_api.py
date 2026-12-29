@@ -6,7 +6,7 @@ from backend.main import create_app
 
 @pytest.fixture
 def client():
-    with TestClient(create_app()) as session:
+    with TestClient(create_app("memory")) as session:
         yield session
 
 

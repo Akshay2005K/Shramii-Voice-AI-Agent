@@ -1,0 +1,68 @@
+"""Only run on a fresh, disposable Compose project in CI."""
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.main import create_app
+
+
+@pytest.mark.skipif(os.getenv("SHRAMII_TEST_COMPOSE") != "1", reason="requires disposable Compose project")
+def test_database_roundtrip(monkeypatch):
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+    from backend.storage import Storage
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("MONGODB_URI", raising=False)
+    visit = {"visit_id": "SR-1001"}
+
+    def reply(version, value):
+        result = client.post("/api/calls/respond", json=dict(**visit, version=version, text=value))
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    with TestClient(create_app("database")) as client:
+        assert len(client.get("/api/customers").json()) == 14
+        assert len(client.get("/api/visits").json()) == 10
+        assert len(client.get("/api/technicians").json()) == 3
+        assert len(client.get("/api/waitlist").json()) == 4
+        assert len(client.get("/api/schedule").json()) == 10
+        assert client.post("/api/calls/start", json=visit).json()["version"] == 1
+        reply(1, "Hindi mein baat kijiye")
+        reply(2, "1")
+        reply(3, "Motor noise")
+        saved = reply(4, "human")
+        assert saved["details"] == {"problem": "Motor noise"}
+
+    with TestClient(create_app("database")) as client:
+        assert client.get("/api/calls/SR-1001").json() == saved
+        assert client.get("/api/visits").json()[0]["language"] == "Hindi"
+        assert client.get("/api/escalations").json() == [dict(**visit, reason="Human requested")]
+        assert client.post("/api/calls/respond", json=dict(**visit, version=2, text="2")).status_code == 409
+        db = Storage()
+        try:
+            doc = db.events.find_one({"visit_id": visit["visit_id"], "human_handoff": True})
+            assert doc["turns"] == saved["turns"]
+            assert doc["extracted"] == {"choice": "confirm", "problem": "Motor noise"}
+            with db.engine.connect() as conn:
+                query = Path(__file__).parents[1] / "queries" / "tomorrow.sql"
+                assert len(conn.exec_driver_sql(query.read_text()).all()) == 10
+                assert conn.scalar(text("SELECT count(*) FROM call_responses")) == 4
+                assert conn.scalar(text("SELECT count(*) FROM mongo_outbox")) == 0
+            with pytest.raises(IntegrityError) as error, db.engine.begin() as conn:
+                conn.execute(text("UPDATE schedule SET technician_id='T-1' WHERE visit_id='SR-1002'"))
+            assert error.value.orig.pgcode == "23505"
+        finally:
+            db.close()
+        client.post("/api/calls/start", json=dict(**visit, restart_version=5))
+        reply(6, "do not call me again")
+        visit["visit_id"] = "SR-1002"
+        client.post("/api/calls/start", json=visit)
+        reply(1, "2")
+
+    with TestClient(create_app("database")) as client:
+        assert len(client.get("/api/schedule").json()) == 9
+        assert client.get("/api/customers").json()[0]["opted_out"]
+        assert client.post("/api/calls/start", json={"visit_id": "SR-1001", "restart_version": 7}).status_code == 409

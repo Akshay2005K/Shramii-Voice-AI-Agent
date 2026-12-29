@@ -1,4 +1,7 @@
+from contextlib import asynccontextmanager
 import logging
+
+import anyio
 import os
 from pathlib import Path
 
@@ -20,8 +23,51 @@ DEFAULT_ORIGINS = ",".join(
 )
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="Shramii · Repair visit simulator", version="0.2.0")
+def create_app(storage=None) -> FastAPI:
+    mode = storage or os.getenv("SHRAMII_STORAGE", "memory")
+    if mode not in {"memory", "database"}:
+        raise ValueError("Set SHRAMII_STORAGE to memory or database")
+    db = None
+    visits_by_id = VISITS.copy()
+    calls = {}
+    blocked = set()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        nonlocal db
+        if mode == "memory":
+            yield
+            return
+        from .storage import Storage
+        db = Storage()
+
+        def load():
+            db.initialize()
+            visits_by_id.clear()
+            visits_by_id.update({v["id"]: Visit.model_validate(v) for v in db.rows("visits")})
+            calls.update(db.snapshots())
+            blocked.update(c["id"] for c in db.rows("customers") if c["opted_out"])
+
+        async def retry():
+            while True:
+                await anyio.sleep(5)
+                try:
+                    await anyio.to_thread.run_sync(db.flush)
+                except Exception:
+                    logger.warning("Could not drain database outbox. Will retry.")
+
+        try:
+            await anyio.to_thread.run_sync(load)
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(retry)
+                try:
+                    yield
+                finally:
+                    tasks.cancel_scope.cancel()
+        finally:
+            db.close()
+
+    app = FastAPI(title="Shramii · Repair visit simulator", version="0.3.0", lifespan=lifespan)
     origins = [s.strip() for s in os.getenv("SHRAMII_ORIGINS", DEFAULT_ORIGINS).split(",") if s.strip()]
     app.add_middleware(
         CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
@@ -42,29 +88,33 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "storage": "memory"}
+        return {"status": "ok", "storage": mode}
 
     @app.get("/api/customers")
-    async def customers() -> list[Customer]:
-        return CUSTOMERS
+    def customers() -> list[Customer]:
+        return db.rows("customers") if db else CUSTOMERS
 
     @app.get("/api/visits")
-    async def visits() -> list[Visit]:
-        return list(VISITS.values())
+    def visits() -> list[Visit]:
+        return db.rows("visits") if db else list(VISITS.values())
 
     @app.get("/api/technicians")
-    async def technicians() -> list[Technician]:
-        return TECHNICIANS
+    def technicians() -> list[Technician]:
+        return db.rows("technicians") if db else TECHNICIANS
 
-    @app.get("/api/schedule", description="No assignments until the scheduling agent is connected.")
-    async def schedule() -> list[Assignment]:
-        return []
+    @app.get("/api/schedule")
+    def schedule() -> list[Assignment]:
+        return db.rows("schedule") if db else []
 
-    @app.get("/api/escalations", description="No cases until the handoff workflow is connected.")
-    async def escalations() -> list[Escalation]:
-        return []
+    @app.get("/api/escalations")
+    def escalations() -> list[Escalation]:
+        return db.rows("escalations") if db else []
 
-    app.include_router(call_routes(origins))
+    @app.get("/api/waitlist")
+    def waitlist():
+        return db.rows("waitlist") if db else []
+
+    app.include_router(call_routes(origins, visits_by_id, calls, blocked, lambda: db))
     return app
 
 
