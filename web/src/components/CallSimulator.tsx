@@ -52,6 +52,8 @@ export function CallSimulator({ visit }: { visit: Visit }) {
       <div className="flex items-center gap-2 text-xs text-slate-600">
         <span className={cn("size-2 rounded-full", live ? "bg-emerald-500" : "bg-amber-500")} />
         {live ? "Live updates" : unavailable ? "Reconnecting to server" : "Connecting live updates"}
+        {call.provider && <span>· {call.provider}</span>}
+        {call.understanding === "fallback" && <span>· AI unavailable, using rules</span>}
       </div>
       {error && !session && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <Button className="w-full py-3" disabled={pending} onClick={async () => {
@@ -80,10 +82,18 @@ export function CallSimulator({ visit }: { visit: Visit }) {
             <span role="status" className="font-medium">
               {call.language ? call.language + " · " + call.source : "Choose a language"}
             </span>
-            <Button variant="ghost" className="ml-auto px-2 text-xs" disabled={pending} onClick={async () => {
+            <Button variant="ghost" className="ml-auto px-2 text-xs" disabled={pending || call.handoff === "Opt-out"} onClick={async () => {
               if (await submit(session ? "restart" : "start")) setDraft("")
             }}><RotateCcw size={14} aria-hidden /> Restart</Button>
           </div>
+          {(call.provider || call.understanding === "fallback") && (
+            <p className="px-5 py-1 text-xs text-slate-600">
+              {call.provider ? `Reply interpreted by ${call.provider}` : "AI unavailable · Using rules"}
+            </p>
+          )}
+          {call.handoff && <p role="status" className="bg-amber-50 px-5 py-2 text-sm text-amber-900">
+            Human review · {call.handoff}
+          </p>}
           <div ref={log} role="log" aria-label="Conversation" tabIndex={0}
             className="h-[min(40dvh,22rem)] min-h-20 space-y-4 overflow-y-auto bg-slate-50 px-5 py-4">
             {call.turns.map((turn, i) => (
@@ -130,6 +140,8 @@ export function CallSimulator({ visit }: { visit: Visit }) {
               </div>
               <div className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
                 <span className="mr-1">{call.language ? "Switch anytime" : "Choose"}</span>
+                {call.turns.length === 1 && <Button type="button" variant="ghost" disabled={pending}
+                  onClick={() => send("[no answer]")}>No answer</Button>}
                 {(["English", "Hindi"] as const).map(language => (
                   <Button key={language} type="button" variant="ghost" className="bg-indigo-50 px-2 py-1 text-xs text-primary"
                     aria-pressed={language === call.language} disabled={pending || language === call.language}

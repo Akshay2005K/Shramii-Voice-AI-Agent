@@ -23,7 +23,7 @@ On later runs set `PYTHON` to the virtual environment interpreter again or activ
 
 The development command starts FastAPI on 127.0.0.1:8000 when available. If another process owns port 8000, FastAPI reserves a free local port and Vite forwards HTTP and WebSocket traffic to it automatically. Use the **API docs** and **Local** URLs printed by this run. An older tab may be connected to a different session.
 
-Open the local URL printed by Vite, normally [localhost:5173](http://localhost:5173). Search by name, appliance, booking ID or area, select a visit and click **Simulate call**. This is a rule-based text simulation. Database storage is optional. There is no telephony or language model.
+Open the local URL printed by Vite, normally [localhost:5173](http://localhost:5173). Search by name, appliance, booking ID or area, select a visit and click **Simulate call**. The text simulator uses LangGraph with optional model interpretation and database storage. It makes no phone calls.
 
 To run separately, start `python -m uvicorn backend.main:app --reload` from the repository root and `npm run dev:web` from `web` in a second terminal. Set `SHRAMII_API_TARGET` in that terminal if the API is on a different port. Optional backend settings are in `backend/.env.example`. Copy it to `backend/.env` to customize the browser origin allowlist or log level. No keys are required.
 
@@ -65,6 +65,32 @@ The saved document includes these fields, alongside the complete transcript.
   "decision": "Human requested"
 }
 ```
+
+## Phase 4 conversation agent
+
+After upgrading from Phase 3, install the updated Python dependencies once using the interpreter that runs FastAPI. From the project root with the virtual environment active, run `python -m pip install -r backend/requirements-dev.txt`. Start the full stack with `npm.cmd --prefix web run dev:db` or use `npm.cmd --prefix web run dev` for memory mode.
+
+Each reply runs through [the graph](backend/agent.py). The calling node handles booking decisions. The detail node collects missing fields. The decision node routes unclear replies to clarification or review. Urgent issues and opt-outs go directly to handoff. Each accepted reply creates one versioned snapshot. Review cases appear at `/api/escalations`. Memory mode loses cases and opt-outs on backend restart. No external reviewer is contacted.
+
+Set `GROQ_API_KEY` in the ignored `backend/.env` and restart the server. A local key overrides a machine key. An explicitly empty process variable disables Groq for offline tests. Run `python -m backend.check_providers` from the root to check Groq and simulate its cooldown.
+
+Menu digits, language switches and explicit safety commands use local rules. For other replies Groq (`openai/gpt-oss-20b`) gets one attempt of up to 7 seconds. If it fails or is unavailable, local rules handle the same reply. HTTP 429 pauses Groq for Retry-After or 60 seconds by default. Network and server errors pause it for at least 15 seconds. The next eligible reply after cooldown automatically uses Groq again.
+
+Use fictional data only. Groq may receive the current reply, previous prompt, language, step, choice and collected details. Keep keys out of Git.
+
+Try these scenarios on separate visits or restart between them.
+
+- Select English, press 1 and type `Actually, I will not be home`. The agent switches to rescheduling and keeps any existing problem and landmark.
+- With a model configured, press 1 and send `Motor noise, near Metro gate, after 3 PM`. Check `details`, `provider` and `understanding` on the call endpoint. Only text found in the reply can populate fields. The dashboard shows the provider for the latest interpreted reply. Local rules collect one detail at a time.
+- Choose **No answer** at the opening prompt or send `There is a burning smell` to see a review reason. Five unclear attempts at a question also trigger review. An explicit `do not call me again` blocks restart for that customer.
+
+The simulator records a preferred time. Automatic slot allocation is pending.
+
+## Phase 5 FAQ and demo prices
+
+The [fictional catalogue](backend/faq.py) covers inspection (₹199, excluding parts and repairs), free rescheduling, payment methods and slot enquiries. The graph retrieves approved English or Hindi text using phrase matching and resumes the pending question. The latest call snapshot records the matching topic in `faq_source`. This initial lookup works offline. It does not generate new prices or confirm available slots.
+
+Try `How much is the inspection fee?` while entering a landmark. Then try `How much will the repair cost?` to see a human review case for an unknown estimate.
 
 ## Try a bilingual conversation
 
@@ -110,5 +136,6 @@ Each change should be independently reviewable. Run the checks for the affected 
 1. React, Vite, Tailwind CSS and shadcn/ui call queue.
 2. FastAPI, REST, WebSocket updates and client integration.
 3. PostgreSQL and MongoDB storage, waitlist data and double-booking protection.
-4. Later phases add LangGraph, LangChain, FAQ retrieval, scheduling, human review and LangSmith tracing.
+4. LangGraph conversation routing, optional LangChain interpretation and human review.
+5. Initial bilingual FAQ lookup. Scheduling and LangSmith tracing follow later.
 5. The final evaluation covers the eight assignment cases, ten JSONL examples, diagrams and demo.

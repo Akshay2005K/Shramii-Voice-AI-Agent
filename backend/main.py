@@ -5,7 +5,7 @@ import anyio
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,7 +15,14 @@ from .calls import call_routes
 from .data import CUSTOMERS, TECHNICIANS, VISITS
 from .models import Assignment, Customer, Escalation, Technician, Visit
 
-load_dotenv(Path(__file__).with_name(".env"))
+env_path = Path(__file__).with_name(".env")
+# Project keys supersede stale machine keys. An explicitly empty environment
+# variable keeps a provider disabled for offline tests.
+local_key = dotenv_values(env_path, interpolate=False).get("GROQ_API_KEY")
+if local_key is not None and os.environ.get("GROQ_API_KEY") != "":
+    os.environ["GROQ_API_KEY"] = local_key
+del local_key
+load_dotenv(env_path)
 logger = logging.getLogger("uvicorn.error.shramii")
 logger.setLevel(os.getenv("SHRAMII_LOG_LEVEL", "INFO").upper())
 DEFAULT_ORIGINS = ",".join(
@@ -31,6 +38,7 @@ def create_app(storage=None) -> FastAPI:
     visits_by_id = VISITS.copy()
     calls = {}
     blocked = set()
+    reviews = {}
 
     @asynccontextmanager
     async def lifespan(app):
@@ -67,7 +75,7 @@ def create_app(storage=None) -> FastAPI:
         finally:
             db.close()
 
-    app = FastAPI(title="Shramii · Repair visit simulator", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="Shramii · Repair visit simulator", version="0.4.0", lifespan=lifespan)
     origins = [s.strip() for s in os.getenv("SHRAMII_ORIGINS", DEFAULT_ORIGINS).split(",") if s.strip()]
     app.add_middleware(
         CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
@@ -92,7 +100,9 @@ def create_app(storage=None) -> FastAPI:
 
     @app.get("/api/customers")
     def customers() -> list[Customer]:
-        return db.rows("customers") if db else CUSTOMERS
+        return db.rows("customers") if db else [
+            c.model_copy(update={"opted_out": c.id in blocked}) for c in CUSTOMERS
+        ]
 
     @app.get("/api/visits")
     def visits() -> list[Visit]:
@@ -108,13 +118,15 @@ def create_app(storage=None) -> FastAPI:
 
     @app.get("/api/escalations")
     def escalations() -> list[Escalation]:
-        return db.rows("escalations") if db else []
+        return db.rows("escalations") if db else [
+            Escalation(visit_id=key, reason=value) for key, value in reviews.items()
+        ]
 
     @app.get("/api/waitlist")
     def waitlist():
         return db.rows("waitlist") if db else []
 
-    app.include_router(call_routes(origins, visits_by_id, calls, blocked, lambda: db))
+    app.include_router(call_routes(origins, visits_by_id, calls, blocked, lambda: db, reviews))
     return app
 
 

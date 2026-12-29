@@ -5,13 +5,16 @@ from collections import defaultdict
 import anyio
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from .dialogue import advance, opening
+from .agent import build_agent
+from .understanding import build_provider
+from .dialogue import opening
 from .models import Call, ReplyRequest, StartRequest
 
 logger = logging.getLogger("uvicorn.error.shramii.calls")
 
 
-def call_routes(origins, visits, calls, blocked, database) -> APIRouter:
+def call_routes(origins, visits, calls, blocked, database, escalations) -> APIRouter:
+    agent = build_agent(build_provider())
     router = APIRouter(prefix="/api", tags=["Simulated calls"])
     locks = defaultdict(asyncio.Lock)
     listeners: dict[str, set[asyncio.Queue[Call]]] = defaultdict(set)
@@ -38,8 +41,10 @@ def call_routes(origins, visits, calls, blocked, database) -> APIRouter:
                     raise HTTPException(409, "Call changed. Refresh and retry.")
                 if call.source == "Requested":
                     visits[visit.id] = visit.model_copy(update={"language": call.language})
-                if reason == "Opt-out":
-                    blocked.add(visit.customer_id)
+            elif reason:
+                escalations[visit.id] = reason
+            if reason == "Opt-out":
+                blocked.add(visit.customer_id)
             calls[call.visit_id] = call
         for queue in listeners[call.visit_id]:
             # Snapshots contain all turns. A slow viewer only needs the latest one.
@@ -72,28 +77,9 @@ def call_routes(origins, visits, calls, blocked, database) -> APIRouter:
         check_version(call, body.version)
         if call.step in {"done", "cancelled"}:
             raise HTTPException(409, "Restart the completed call to reply.")
-        updated = advance(call, body.text, visits[body.visit_id])
-        reason = None
-        if database():
-            command = body.text.lower().rstrip(".!।")
-            if command in {"do not call me again", "stop calling", "opt out", "फोन मत करो", "call mat karo"}:
-                reason = "Opt-out"
-            elif command in {"human", "talk to a human", "human agent", "इंसान से बात करनी है"}:
-                reason = "Human requested"
-            if reason:
-                updated.details = call.details.copy()
-                updated.step = "done"
-                if updated.language == "Hindi":
-                    updated.turns[-1].text = (
-                        "हम आपको दोबारा फ़ोन नहीं करेंगे।" if reason == "Opt-out"
-                        else "आपका अनुरोध हमारी टीम को भेज दिया गया है।"
-                    )
-                else:
-                    updated.turns[-1].text = (
-                        "We will not call you again." if reason == "Opt-out"
-                        else "Your request has been sent for human review."
-                    )
-        return await save(updated, body.text, reason)
+        result = await agent.ainvoke({"call": call, "text": body.text, "visit": visits[body.visit_id]})
+        updated = result["call"]
+        return await save(updated, body.text, updated.handoff)
 
     @router.websocket("/ws/calls/{visit_id}")
     async def watch(socket: WebSocket, visit_id: str):

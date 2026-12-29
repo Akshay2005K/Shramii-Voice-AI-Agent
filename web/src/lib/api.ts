@@ -10,6 +10,10 @@ export type Call = {
   choice: "confirm" | "cancel" | "reschedule" | null
   details: Partial<Record<"problem" | "landmark" | "time", string>>
   turns: { role: "customer" | "agent", text: string, language: Language | null }[]
+  handoff: string | null
+  understanding: "rules" | "model" | "fallback"
+  provider: string | null
+  clarification_count: number
 }
 
 export class ApiError extends Error {
@@ -29,7 +33,8 @@ export function simulatorApi(origin: string) {
         method: body ? "POST" : "GET",
         headers: body ? { "Content-Type": "application/json" } : undefined,
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(8000),
+        // Allow Groq (7s) and a database write.
+        signal: AbortSignal.timeout(path === "calls/respond" ? 12000 : 8000),
         cache: "no-store",
       })
       const data = await response.json()

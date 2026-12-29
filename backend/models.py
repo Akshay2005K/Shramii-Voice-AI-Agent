@@ -81,3 +81,8 @@ class Call(BaseModel):
     choice: Literal["confirm", "cancel", "reschedule"] | None = None
     details: dict[Literal["problem", "landmark", "time"], str] = Field(default_factory=dict)
     turns: list[Turn]
+    handoff: str | None = None
+    clarification_count: int = 0
+    understanding: Literal["rules", "model", "fallback"] = "rules"
+    provider: str | None = None  # Preserve historical snapshot labels.
+    faq_source: str | None = None
