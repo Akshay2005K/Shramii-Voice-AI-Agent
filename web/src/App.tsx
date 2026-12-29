@@ -3,6 +3,8 @@ import {
   AudioLines, CalendarDays, ChevronRight, Clock3, Languages,
   MapPin, Search, Wrench, X,
 } from "lucide-react"
+import { CallSimulator } from "@/components/CallSimulator"
+import type { Call } from "@/lib/call"
 import { Button } from "@/components/ui/button"
 import { queueView, timeRange, visits, type Period, type Visit } from "@/lib/queue"
 import { cn } from "@/lib/utils"
@@ -16,15 +18,17 @@ function tomorrow() {
   return india.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" })
 }
 
-function VisitDetails({ visit }: { visit: Visit }) {
+function VisitDetails({ visit, call, onChange }: {
+  visit: Visit, call?: Call, onChange: (next: Call) => void
+}) {
   const details = [
     { icon: Wrench, label: "Appliance", value: visit.appliance },
     { icon: MapPin, label: "Location", value: visit.area + ", Bengaluru" },
     { icon: Clock3, label: "Booked time", value: timeRange(visit.hour) + " IST" },
-    { icon: Languages, label: "Language", value: visit.language },
+    { icon: Languages, label: "Booking language", value: visit.language ?? "No preference saved" },
   ]
   return (
-    <aside aria-label="Visit details" aria-live="polite" className="panel overflow-hidden lg:sticky lg:top-6">
+    <aside aria-label="Visit details" className="panel overflow-hidden lg:sticky lg:top-6">
       <div className="relative isolate overflow-hidden bg-[#23204d] p-6 text-white">
         <div aria-hidden className="absolute inset-y-0 -right-4 -z-10 flex items-center gap-1 opacity-45">
           {Array.from({ length: 27 }, (_, i) => (
@@ -45,14 +49,7 @@ function VisitDetails({ visit }: { visit: Visit }) {
           </div>
         ))}
       </dl>
-      <div className="m-5 mt-2 rounded-xl bg-indigo-50 p-4 text-sm leading-relaxed">
-        <h3 className="mb-2 flex items-center gap-2 font-semibold text-indigo-800">
-          <AudioLines size={17} aria-hidden /> Opening script
-        </h3>
-        {visit.language === "Hindi"
-          ? <p lang="hi">नमस्ते। कल की विज़िट की पुष्टि के लिए 1 दबाएँ, रद्द करने के लिए 2 या समय बदलने के लिए 3 दबाएँ।</p>
-          : <p>Press 1 to confirm tomorrow’s visit, 2 to cancel, 3 to reschedule.</p>}
-      </div>
+      <CallSimulator key={visit.id} visit={visit} session={call} onChange={onChange} />
     </aside>
   )
 }
@@ -61,6 +58,7 @@ export function App() {
   const [period, setPeriod] = useState<Period>("All")
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<string>()
+  const [calls, setCalls] = useState<Record<string, Call>>({})
   const { matches, current } = queueView(visits, query, period, selected)
 
   return (
@@ -125,7 +123,8 @@ export function App() {
               <Button variant="ghost" onClick={() => { setQuery(""); setPeriod("All") }}><X size={16} />Clear filters</Button>
             </div>}
           </section>
-          {current && <VisitDetails visit={current} />}
+          {current && <VisitDetails visit={current} call={calls[current.id]}
+            onChange={call => setCalls(previous => ({ ...previous, [current.id]: call }))} />}
         </div>
       </main>
     </>

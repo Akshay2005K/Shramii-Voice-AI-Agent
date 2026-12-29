@@ -14,7 +14,19 @@ npm run build
 npm run dev
 ```
 
-Open the local URL printed by Vite. Filter by time, search by name, appliance, booking ID or area, then select a visit to preview the English or Hindi script. The queue uses local mock data. It has no live calling, AI or database connection yet.
+Open the local URL printed by Vite. Search by name, appliance, booking ID or area, select a visit and click **Simulate call**. This is a text simulation using mock data. It has no telephony, model or database connection.
+
+## Try a bilingual conversation
+
+1. Select **Aditi Rao** or **Meera Joshi**. Their bookings have no saved language, so the greeting asks in both languages. Arjun Sharma starts in Hindi and Divya Nair starts in English.
+2. Type `Hindi mein baat kijiye` or choose **हिंदी**. Once the menu appears, use 1 to confirm, 2 to cancel or 3 to reschedule. The digits are reserved for booking decisions.
+3. After confirming, type `My washing machine is leaking`. The agent asks for a landmark in English.
+4. Choose **हिंदी** or type `हिंदी में बात कीजिए`. The agent repeats the landmark question in Hindi and keeps the existing problem and confirmation.
+5. Reply `मेट्रो स्टेशन के पास`, then `After 3 PM`. The simulation finishes in English.
+
+The detector uses Devanagari and common English and Romanized Hindi words. Short names, digits and mixed replies may be ambiguous. When uncertain, the simulator keeps the current language or repeats the bilingual greeting. The language buttons allow an explicit switch at any active step.
+
+Each visit has its own in-memory transcript. Close and reopen the simulation to resume, or choose **Restart** to clear that visit and restore its original language setting. Refreshing the page clears all conversations. Simulated choices do not change the booking or save a new customer preference.
 
 ## Continuous integration and delivery
 
