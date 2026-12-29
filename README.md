@@ -16,6 +16,10 @@ npm run dev
 
 Open the local URL printed by Vite. Filter by time, search by name, appliance, booking ID or area, then select a visit to preview the English or Hindi script. The queue uses local mock data. It has no live calling, AI or database connection yet.
 
+## Continuous integration and delivery
+
+GitHub Actions installs locked dependencies, runs the queue tests, type-checks TypeScript and bundles the frontend on pushes and pull requests targeting main. A successful push to main also produces a downloadable build in Actions, named after the commit SHA and retained for 14 days. There is no automatic public deployment.
+
 ## Delivery plan
 
 Each change should be independently reviewable. Run the checks for the affected component before committing. Preserve commits when merging a milestone.
