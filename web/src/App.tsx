@@ -1,14 +1,15 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   AudioLines, CalendarDays, ChevronRight, Clock3, Languages,
   MapPin, Search, Wrench, X,
 } from "lucide-react"
 import { CallSimulator } from "@/components/CallSimulator"
-import type { Call } from "@/lib/call"
+import { simulatorApi } from "@/lib/api"
 import { Button } from "@/components/ui/button"
-import { queueView, timeRange, visits, type Period, type Visit } from "@/lib/queue"
+import { queueView, timeRange, type Period, type Visit } from "@/lib/queue"
 import { cn } from "@/lib/utils"
 
+const api = simulatorApi(window.location.origin)
 const periods: Period[] = ["All", "Morning", "Afternoon"]
 const colors = ["bg-orange-100 text-orange-900", "bg-blue-100 text-blue-900",
   "bg-teal-100 text-teal-900", "bg-violet-100 text-violet-900", "bg-rose-100 text-rose-900"]
@@ -18,9 +19,7 @@ function tomorrow() {
   return india.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" })
 }
 
-function VisitDetails({ visit, call, onChange }: {
-  visit: Visit, call?: Call, onChange: (next: Call) => void
-}) {
+function VisitDetails({ visit }: { visit: Visit }) {
   const details = [
     { icon: Wrench, label: "Appliance", value: visit.appliance },
     { icon: MapPin, label: "Location", value: visit.area + ", Bengaluru" },
@@ -49,7 +48,7 @@ function VisitDetails({ visit, call, onChange }: {
           </div>
         ))}
       </dl>
-      <CallSimulator key={visit.id} visit={visit} session={call} onChange={onChange} />
+      <CallSimulator key={visit.id} visit={visit} />
     </aside>
   )
 }
@@ -58,7 +57,30 @@ export function App() {
   const [period, setPeriod] = useState<Period>("All")
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<string>()
-  const [calls, setCalls] = useState<Record<string, Call>>({})
+  const [visits, setVisits] = useState<Visit[]>()
+  const [error, setError] = useState("")
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let disposed = false
+    api.visits().then(
+      data => { if (!disposed) setVisits(data) },
+      err => { if (!disposed) setError(err.message) },
+    )
+    return () => { disposed = true }
+  }, [attempt])
+
+  if (!visits) return (
+    <main className="panel mx-auto mt-12 max-w-lg space-y-4 p-6">
+      <h1 className="text-xl font-semibold">Shramii call queue</h1>
+      {error ? <>
+        <p role="alert">{error}</p>
+        <p className="text-sm text-slate-600">From the project folder, run</p>
+        <code className="block rounded-lg bg-slate-100 p-3 text-sm">python -m uvicorn backend.main:app</code>
+        <Button onClick={() => { setError(""); setAttempt(x => x + 1) }}>Retry connection</Button>
+      </> : <p role="status">Loading visits...</p>}
+    </main>
+  )
   const { matches, current } = queueView(visits, query, period, selected)
 
   return (
@@ -123,8 +145,7 @@ export function App() {
               <Button variant="ghost" onClick={() => { setQuery(""); setPeriod("All") }}><X size={16} />Clear filters</Button>
             </div>}
           </section>
-          {current && <VisitDetails visit={current} call={calls[current.id]}
-            onChange={call => setCalls(previous => ({ ...previous, [current.id]: call }))} />}
+          {current && <VisitDetails visit={current} />}
         </div>
       </main>
     </>

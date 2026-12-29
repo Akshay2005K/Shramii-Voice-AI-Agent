@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections import defaultdict
 
+import anyio
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from .data import VISITS
@@ -72,28 +73,23 @@ def call_routes(origins: list[str]) -> APIRouter:
         listeners[visit_id].add(queue)
         queue.put_nowait(current(visit_id))
 
-        async def stream():
-            while True:
-                snapshot = await queue.get()
-                await socket.send_json(snapshot.model_dump())
+        async def stream(scope: anyio.CancelScope):
+            try:
+                while True:
+                    snapshot = await queue.get()
+                    await socket.send_json(snapshot.model_dump())
+            except (WebSocketDisconnect, OSError):
+                scope.cancel()
 
-        async def receive():
-            # Writes go through validated REST endpoints, even during live viewing.
-            async for _ in socket.iter_text():
-                await socket.close(code=1008)
-                return
-
-        tasks = [asyncio.create_task(stream()), asyncio.create_task(receive())]
         try:
-            completed, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in completed:
-                task.result()
-        except (WebSocketDisconnect, OSError):
-            pass
+            async with anyio.create_task_group() as group:
+                group.start_soon(stream, group.cancel_scope)
+                # This channel is read-only. All writes use validated REST requests.
+                message = await socket.receive()
+                if message["type"] == "websocket.receive":
+                    await socket.close(code=1008)
+                group.cancel_scope.cancel()
         finally:
             listeners[visit_id].discard(queue)
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
 
     return router

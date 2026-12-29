@@ -16,7 +16,7 @@ load_dotenv(Path(__file__).with_name(".env"))
 logger = logging.getLogger("uvicorn.error.shramii")
 logger.setLevel(os.getenv("SHRAMII_LOG_LEVEL", "INFO").upper())
 DEFAULT_ORIGINS = ",".join(
-    f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 4173)
+    f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 5174, 4173)
 )
 
 

@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState } from "react"
 import { AudioLines, Languages, MessageCircle, RotateCcw, Send, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { finished, options, reply, startCall, type Call } from "@/lib/call"
+import { useCall } from "@/lib/useCall"
 import { cn } from "@/lib/utils"
 import type { Visit } from "@/lib/queue"
 
-type Props = { visit: Visit, session?: Call, onChange: (call: Call) => void }
+const options = {
+  English: ["Confirm", "Cancel", "Reschedule"],
+  Hindi: ["पुष्टि करें", "रद्द करें", "समय बदलें"],
+}
 
-export function CallSimulator({ visit, session, onChange }: Props) {
+export function CallSimulator({ visit }: { visit: Visit }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState("")
-  const call = session ?? startCall(visit.language, visit.area)
-  const complete = finished(call)
-  const latest = call.turns.at(-1)!
-  const hindi = call.language === "Hindi"
+  const { call, live, pending, error, unavailable, submit } = useCall(visit.id)
+  const complete = call?.step === "cancelled" || call?.step === "done"
 
   function scrollToReply() {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
@@ -27,11 +28,17 @@ export function CallSimulator({ visit, session, onChange }: Props) {
       if (complete) dialog.current.querySelector("button")?.focus()
       else input.current?.focus()
     }
-  }, [session, complete])
+  }, [call, complete, pending])
 
-  function send(text: string) {
-    onChange(reply(call, text))
-    setDraft("")
+  if (!call) return <p role="status" className="p-5 text-sm">{unavailable
+    ? "Backend unavailable. Retrying..." : "Loading conversation..."}</p>
+
+  const session = call.version > 0
+  const latest = call.turns.at(-1)!
+  const hindi = call.language === "Hindi"
+
+  async function send(text: string) {
+    if (await submit("respond", text)) setDraft("")
   }
 
   return (
@@ -42,7 +49,13 @@ export function CallSimulator({ visit, session, onChange }: Props) {
         </h3>
         <p className="whitespace-pre-line" lang={hindi ? "hi" : "en"}>{latest.text}</p>
       </div>
-      <Button className="w-full py-3" onClick={() => {
+      <div className="flex items-center gap-2 text-xs text-slate-600">
+        <span className={cn("size-2 rounded-full", live ? "bg-emerald-500" : "bg-amber-500")} />
+        {live ? "Live updates" : unavailable ? "Reconnecting to server" : "Connecting live updates"}
+      </div>
+      {error && !session && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      <Button className="w-full py-3" disabled={pending} onClick={async () => {
+        if (!session && !(await submit("start"))) return
         dialog.current?.showModal()
         scrollToReply()
         input.current?.focus()
@@ -67,9 +80,8 @@ export function CallSimulator({ visit, session, onChange }: Props) {
             <span role="status" className="font-medium">
               {call.language ? call.language + " · " + call.source : "Choose a language"}
             </span>
-            <Button variant="ghost" className="ml-auto px-2 text-xs" onClick={() => {
-              setDraft("")
-              onChange(startCall(visit.language, visit.area))
+            <Button variant="ghost" className="ml-auto px-2 text-xs" disabled={pending} onClick={async () => {
+              if (await submit(session ? "restart" : "start")) setDraft("")
             }}><RotateCcw size={14} aria-hidden /> Restart</Button>
           </div>
           <div ref={log} role="log" aria-label="Conversation" tabIndex={0}
@@ -87,7 +99,12 @@ export function CallSimulator({ visit, session, onChange }: Props) {
               </div>
             ))}
           </div>
-          {complete ? (
+          {(error || unavailable) && <p role="alert" className="px-4 pt-2 text-sm text-red-700">
+            {error || "Backend unavailable. Reconnecting…"}
+          </p>}
+          {!session ? (
+            <Button className="m-4" disabled={pending} onClick={() => submit("start")}>Start a new call</Button>
+          ) : complete ? (
             <p className="border-t border-slate-200 p-5 text-center text-sm text-slate-600">
               Simulation complete · No real booking was changed.
             </p>
@@ -99,24 +116,24 @@ export function CallSimulator({ visit, session, onChange }: Props) {
               {call.step === "menu" && call.language && (
                 <div className="flex flex-wrap gap-2" lang={hindi ? "hi" : "en"}>
                   {options[call.language].map((label, i) => (
-                    <Button type="button" variant="ghost" className="border border-slate-200 px-2.5" key={i}
+                    <Button type="button" disabled={pending} variant="ghost" className="border border-slate-200 px-2.5" key={i}
                       onClick={() => send(String(i + 1))}>{i + 1} · {label}</Button>
                   ))}
                 </div>
               )}
               <div className="flex items-center gap-2">
-                <input ref={input} aria-label="Customer reply" autoComplete="off" maxLength={500}
+                <input ref={input} readOnly={pending} aria-label="Customer reply" autoComplete="off" maxLength={500}
                   className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:outline-2 focus:outline-primary"
                   placeholder={hindi ? "अपना जवाब लिखें…" : "Type a customer reply…"}
                   value={draft} onChange={e => setDraft(e.target.value)} />
-                <Button type="submit" aria-label="Send reply" className="size-10" disabled={!draft.trim()}><Send size={17} /></Button>
+                <Button type="submit" aria-label="Send reply" className="size-10" disabled={pending || !draft.trim()}><Send size={17} /></Button>
               </div>
               <div className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
                 <span className="mr-1">{call.language ? "Switch anytime" : "Choose"}</span>
                 {(["English", "Hindi"] as const).map(language => (
                   <Button key={language} type="button" variant="ghost" className="bg-indigo-50 px-2 py-1 text-xs text-primary"
-                    aria-pressed={language === call.language} disabled={language === call.language}
-                    onClick={() => onChange(reply(call, language))}>
+                    aria-pressed={language === call.language} disabled={pending || language === call.language}
+                    onClick={() => submit("respond", language)}>
                     {language === "Hindi" ? "हिंदी" : "English"}
                   </Button>
                 ))}
