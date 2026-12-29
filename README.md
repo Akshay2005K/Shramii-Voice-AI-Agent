@@ -1,6 +1,6 @@
 # Shramii · Voice AI Agent
 
-An internship assignment for confirming next-day appliance repairs. The simulator uses fictional customers only. It must never place real calls.
+An Agentic AI confirming next-day appliance repairs. The simulator uses fictional customers only. It must never place real calls.
 
 ## Run the call queue
 
