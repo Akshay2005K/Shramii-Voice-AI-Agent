@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from .calls import call_routes
 from .data import CUSTOMERS, TECHNICIANS, VISITS
 from .models import Assignment, Customer, Escalation, Technician, Visit
 
@@ -63,6 +64,7 @@ def create_app() -> FastAPI:
     async def escalations() -> list[Escalation]:
         return []
 
+    app.include_router(call_routes(origins))
     return app
 
 
