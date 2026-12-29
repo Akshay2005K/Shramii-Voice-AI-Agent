@@ -1,6 +1,21 @@
 import type { Visit } from "./queue.ts"
 
 export type Language = "Hindi" | "English"
+export type Slot = {
+  visit_id: string
+  hour: number
+  technician_id: string
+  service_date: string
+  finalized: boolean
+  reason: string
+}
+export type Roster = {
+  visits: Visit[]
+  slots: Slot[]
+  technicians: { id: string, name: string }[]
+  waiting: { position: number, customer: string, appliance: string }[]
+  reviews: { visit_id: string, reason: string }[]
+}
 export type Call = {
   visit_id: string
   version: number
@@ -11,6 +26,8 @@ export type Call = {
   details: Partial<Record<"problem" | "landmark" | "time", string>>
   turns: { role: "customer" | "agent", text: string, language: Language | null }[]
   handoff: string | null
+  decision: string | null
+  faq_source: string | null
   understanding: "rules" | "model" | "fallback"
   provider: string | null
   clarification_count: number
@@ -47,6 +64,14 @@ export function simulatorApi(origin: string) {
   }
 
   return {
+    async roster(): Promise<Roster> {
+      const [visits, slots, technicians, waiting, reviews] = await Promise.all([
+        request<Visit[]>("visits"), request<Slot[]>("schedule"),
+        request<Roster["technicians"]>("technicians"), request<Roster["waiting"]>("waitlist"),
+        request<Roster["reviews"]>("escalations"),
+      ])
+      return { visits, slots, technicians, waiting, reviews }
+    },
     visits: () => request<Visit[]>("visits"),
     read: (id: string) => request<Call>("calls/" + encodeURIComponent(id)),
     start: (visit_id: string, restart_version?: number) =>

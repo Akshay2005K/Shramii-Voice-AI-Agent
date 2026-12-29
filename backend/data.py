@@ -30,3 +30,14 @@ TECHNICIANS = [
     Technician(id=f"T-{i}", name=name)
     for i, name in enumerate(["Anil Kumar", "Sana Khan", "Rajesh Rao"], start=1)
 ]
+
+WAITING = [
+    ("Neha Jain", "Malleshwaram", "Microwave"),
+    ("Manoj Das", "Hebbal", "Air conditioner"),
+    ("Sara Ali", "Domlur", "Refrigerator"),
+    ("Kavya Bhat", "Whitefield", "Washing machine"),
+]
+WAITING_CUSTOMERS = [
+    Customer(id=f"W-{position}", name=name, area=area)
+    for position, (name, area, _) in enumerate(WAITING, 1)
+]

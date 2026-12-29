@@ -8,16 +8,11 @@ from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 from sqlalchemy import create_engine, text
 
-from .data import CUSTOMERS, TECHNICIANS, VISITS
-from .models import Call
+from .data import CUSTOMERS, TECHNICIANS, VISITS, WAITING
+from .models import Assignment, Call
+from .scheduling import Board
 
 logger = logging.getLogger("uvicorn.error.shramii.storage")
-WAITING = [
-    ("Neha Jain", "Malleshwaram", "Microwave"),
-    ("Manoj Das", "Hebbal", "Air conditioner"),
-    ("Sara Ali", "Domlur", "Refrigerator"),
-    ("Kavya Bhat", "Whitefield", "Washing machine"),
-]
 QUERIES = {
     "customers": "SELECT * FROM customers ORDER BY id",
     "technicians": "SELECT * FROM technicians ORDER BY id",
@@ -25,7 +20,7 @@ QUERIES = {
                  JOIN customers c ON c.id=v.customer_id ORDER BY v.hour,v.id""",
     "schedule": "SELECT * FROM schedule ORDER BY service_date, hour, technician_id",
     "escalations": "SELECT * FROM escalations ORDER BY visit_id",
-    "waitlist": "SELECT * FROM waiting_list ORDER BY position",
+    "waitlist": "SELECT w.*, c.name AS customer,c.area,c.language FROM waiting_list w JOIN customers c ON c.id=w.customer_id WHERE NOT c.opted_out ORDER BY position",
 }
 
 
@@ -83,23 +78,51 @@ class Storage:
             return {row.visit_id: Call.model_validate(row.snapshot)
                     for row in conn.execute(text("SELECT visit_id,snapshot FROM call_sessions"))}
 
-    def save(self, call, reply, reason):
-        snapshot = call.model_dump(mode="json")
-        event = {
-            "_id": f"{call.visit_id}:{call.version}", **snapshot,
-            "extracted": {"choice": call.choice, **call.details},
-            "human_handoff": bool(reason),
-            "decision": reason or ("start" if reply is None else call.step),
-        }
-        args = dict(id=call.visit_id, version=call.version, snapshot=Json(snapshot), event=Json(event),
-                    reply=reply, choice=call.choice, reason=reason, language=call.language)
+    @staticmethod
+    def schedule(conn, call):
+        # Serialize the capacity read, reservation update and FIFO promotion together.
+        conn.execute(text("SELECT pg_advisory_xact_lock(184033)"))
+        rows = [Assignment.model_validate(dict(r)) for r in conn.execute(text(QUERIES["schedule"])).mappings()]
+        waiting = [dict(r) for r in conn.execute(text(QUERIES["waitlist"] + " FOR UPDATE OF w")).mappings()]
+        techs = [r.id for r in conn.execute(text(QUERIES["technicians"]))]
+        board = Board(rows, waiting, techs)
+        promoted = board.apply(call)
+        if call.handoff:
+            return
+        if call.step == "cancelled":
+            conn.execute(text("DELETE FROM schedule WHERE visit_id=:id"), {"id": call.visit_id})
+        else:
+            slot = board.slots[call.visit_id].model_dump()
+            conn.execute(text("""UPDATE schedule SET hour=:hour, technician_id=:technician_id,
+                finalized=true, reason=:reason WHERE visit_id=:visit_id"""), slot)
+            conn.execute(text("UPDATE visits SET hour=:hour WHERE id=:visit_id"), slot)
+        if promoted:
+            args = {**promoted.model_dump(), **board.slots[promoted.id].model_dump()}
+            conn.execute(text("DELETE FROM waiting_list WHERE customer_id=:customer_id"), args)
+            conn.execute(text("""INSERT INTO visits(id,customer_id,appliance,hour,service_date)
+                VALUES (:id,:customer_id,:appliance,:hour,:service_date)"""), args)
+            conn.execute(text("""INSERT INTO schedule(visit_id,technician_id,hour,service_date,reason)
+                VALUES (:id,:technician_id,:hour,:service_date,:reason)"""), args)
+
+    def save(self, call, reply):
         with self.engine.begin() as conn:
-            # Serialize the first insert too, even if two clients saw version zero.
+            args = {"id": call.visit_id, "version": call.version}
             customer = conn.scalar(text("SELECT customer_id FROM visits WHERE id=:id FOR UPDATE"), args)
-            args["customer"] = customer
             version = conn.scalar(text("SELECT version FROM call_sessions WHERE visit_id=:id"), args)
             if (version or 0) != call.version - 1:
                 return False
+            if call.step in {"done", "cancelled"} and not call.handoff:
+                self.schedule(conn, call)
+            reason = call.handoff
+            snapshot = call.model_dump(mode="json")
+            event = {
+                "_id": f"{call.visit_id}:{call.version}", **snapshot,
+                "extracted": {"choice": call.choice, **call.details},
+                "human_handoff": bool(reason),
+                "decision": reason or call.decision or ("start" if reply is None else call.step),
+            }
+            args.update(customer=customer, snapshot=Json(snapshot), event=Json(event),
+                        reply=reply, choice=call.choice, reason=reason, language=call.language)
             conn.execute(text("""INSERT INTO call_sessions VALUES (:id,:version,:snapshot)
                 ON CONFLICT (visit_id) DO UPDATE SET version=:version,snapshot=:snapshot"""), args)
             if reply is not None:
@@ -112,8 +135,6 @@ class Storage:
             if reason:
                 conn.execute(text("""INSERT INTO escalations VALUES (:id,:reason)
                     ON CONFLICT (visit_id) DO UPDATE SET reason=:reason"""), args)
-            if call.choice == "cancel":
-                conn.execute(text("DELETE FROM schedule WHERE visit_id=:id"), args)
             conn.execute(text("INSERT INTO mongo_outbox VALUES (:id,:version,:event)"), args)
         return True
 

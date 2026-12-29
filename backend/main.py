@@ -12,7 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .calls import call_routes
-from .data import CUSTOMERS, TECHNICIANS, VISITS
+from .scheduling import Board
+from .data import CUSTOMERS, TECHNICIANS, VISITS, WAITING_CUSTOMERS
 from .models import Assignment, Customer, Escalation, Technician, Visit
 
 env_path = Path(__file__).with_name(".env")
@@ -39,6 +40,7 @@ def create_app(storage=None) -> FastAPI:
     calls = {}
     blocked = set()
     reviews = {}
+    board = Board.demo()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -75,7 +77,7 @@ def create_app(storage=None) -> FastAPI:
         finally:
             db.close()
 
-    app = FastAPI(title="Shramii · Repair visit simulator", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="Shramii · Repair visit simulator", version="0.6.0", lifespan=lifespan)
     origins = [s.strip() for s in os.getenv("SHRAMII_ORIGINS", DEFAULT_ORIGINS).split(",") if s.strip()]
     app.add_middleware(
         CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
@@ -101,12 +103,12 @@ def create_app(storage=None) -> FastAPI:
     @app.get("/api/customers")
     def customers() -> list[Customer]:
         return db.rows("customers") if db else [
-            c.model_copy(update={"opted_out": c.id in blocked}) for c in CUSTOMERS
+            c.model_copy(update={"opted_out": c.id in blocked}) for c in CUSTOMERS + WAITING_CUSTOMERS
         ]
 
     @app.get("/api/visits")
     def visits() -> list[Visit]:
-        return db.rows("visits") if db else list(VISITS.values())
+        return db.rows("visits") if db else list(visits_by_id.values())
 
     @app.get("/api/technicians")
     def technicians() -> list[Technician]:
@@ -114,7 +116,7 @@ def create_app(storage=None) -> FastAPI:
 
     @app.get("/api/schedule")
     def schedule() -> list[Assignment]:
-        return db.rows("schedule") if db else []
+        return db.rows("schedule") if db else list(board.slots.values())
 
     @app.get("/api/escalations")
     def escalations() -> list[Escalation]:
@@ -124,9 +126,9 @@ def create_app(storage=None) -> FastAPI:
 
     @app.get("/api/waitlist")
     def waitlist():
-        return db.rows("waitlist") if db else []
+        return db.rows("waitlist") if db else list(board.waiting)
 
-    app.include_router(call_routes(origins, visits_by_id, calls, blocked, lambda: db, reviews))
+    app.include_router(call_routes(origins, visits_by_id, calls, blocked, lambda: db, reviews, board))
     return app
 
 

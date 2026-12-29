@@ -8,15 +8,15 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from .agent import build_agent
 from .understanding import build_provider
 from .dialogue import opening
-from .models import Call, ReplyRequest, StartRequest
+from .models import Call, ReplyRequest, StartRequest, Visit
 
 logger = logging.getLogger("uvicorn.error.shramii.calls")
 
 
-def call_routes(origins, visits, calls, blocked, database, escalations) -> APIRouter:
+def call_routes(origins, visits, calls, blocked, database, escalations, board) -> APIRouter:
     agent = build_agent(build_provider())
     router = APIRouter(prefix="/api", tags=["Simulated calls"])
-    locks = defaultdict(asyncio.Lock)
+    write_lock = asyncio.Lock()
     listeners: dict[str, set[asyncio.Queue[Call]]] = defaultdict(set)
 
     def current(visit_id: str) -> Call:
@@ -28,21 +28,29 @@ def call_routes(origins, visits, calls, blocked, database, escalations) -> APIRo
         if expected != call.version:
             raise HTTPException(409, "This call changed. Check the current question before replying.")
 
-    async def save(call: Call, reply=None, reason=None) -> Call:
+    async def save(call: Call, reply=None) -> Call:
         visit = visits[call.visit_id]
-        async with locks[call.visit_id]:
+        async with write_lock:
             check_version(current(call.visit_id), call.version - 1)
             if visit.customer_id in blocked:
                 raise HTTPException(409, "Customer opted out of calls.")
             db = database()
             if db:
-                if not await anyio.to_thread.run_sync(db.save, call, reply, reason):
+                if not await anyio.to_thread.run_sync(db.save, call, reply):
                     calls.update(await anyio.to_thread.run_sync(db.snapshots))
                     raise HTTPException(409, "Call changed. Refresh and retry.")
-                if call.source == "Requested":
-                    visits[visit.id] = visit.model_copy(update={"language": call.language})
-            elif reason:
-                escalations[visit.id] = reason
+                if call.source == "Requested" or call.step in {"cancelled", "done"}:
+                    rows = await anyio.to_thread.run_sync(db.rows, "visits")
+                    visits.update({r["id"]: Visit.model_validate(r) for r in rows})
+            else:
+                promoted = board.apply(call)
+                if promoted:
+                    visits[promoted.id] = promoted
+                if call.handoff:
+                    escalations[visit.id] = call.handoff
+                elif call.decision and visit.id in board.slots:
+                    visits[visit.id] = visit.model_copy(update={"hour": board.slots[visit.id].hour})
+            reason = call.handoff
             if reason == "Opt-out":
                 blocked.add(visit.customer_id)
             calls[call.visit_id] = call
@@ -79,7 +87,7 @@ def call_routes(origins, visits, calls, blocked, database, escalations) -> APIRo
             raise HTTPException(409, "Restart the completed call to reply.")
         result = await agent.ainvoke({"call": call, "text": body.text, "visit": visits[body.visit_id]})
         updated = result["call"]
-        return await save(updated, body.text, updated.handoff)
+        return await save(updated, body.text)
 
     @router.websocket("/ws/calls/{visit_id}")
     async def watch(socket: WebSocket, visit_id: str):

@@ -14,12 +14,13 @@ def test_mock_queue(client):
     assert client.get("/api/health").json() == {"status": "ok", "storage": "memory"}
     customers = {c["id"]: c for c in client.get("/api/customers").json()}
     visits = client.get("/api/visits").json()
-    assert len(visits) == len({v["id"] for v in visits}) == len(customers) == 10
+    assert len(visits) == len({v["id"] for v in visits}) == 10
+    assert len(customers) == 14
     assert [v["hour"] for v in visits] == sorted(v["hour"] for v in visits)
     assert all(v["customer"] == customers[v["customer_id"]]["name"] for v in visits)
     assert {v["language"] for v in visits} == {None, "Hindi", "English"}
     assert len(client.get("/api/technicians").json()) == 3
-    assert client.get("/api/schedule").json() == []
+    assert len(client.get("/api/schedule").json()) == 10
     assert client.get("/api/escalations").json() == []
 
 

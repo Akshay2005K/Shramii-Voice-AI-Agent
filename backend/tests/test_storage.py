@@ -63,6 +63,8 @@ def test_database_roundtrip(monkeypatch):
         reply(1, "2")
 
     with TestClient(create_app("database")) as client:
-        assert len(client.get("/api/schedule").json()) == 9
+        slots = client.get("/api/schedule").json()
+        assert len(slots) == 10 and any(s["visit_id"] == "SR-2001" for s in slots)
+        assert len(client.get("/api/waitlist").json()) == 3
         assert client.get("/api/customers").json()[0]["opted_out"]
         assert client.post("/api/calls/start", json={"visit_id": "SR-1001", "restart_version": 7}).status_code == 409

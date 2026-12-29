@@ -4,7 +4,8 @@ import {
   MapPin, Search, Wrench, X,
 } from "lucide-react"
 import { CallSimulator } from "@/components/CallSimulator"
-import { simulatorApi } from "@/lib/api"
+import { simulatorApi, type Roster } from "@/lib/api"
+import { Schedule } from "@/components/Schedule"
 import { Button } from "@/components/ui/button"
 import { queueView, timeRange, type Period, type Visit } from "@/lib/queue"
 import { cn } from "@/lib/utils"
@@ -19,11 +20,11 @@ function tomorrow() {
   return india.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" })
 }
 
-function VisitDetails({ visit }: { visit: Visit }) {
+function VisitDetails({ visit, active }: { visit: Visit, active: boolean }) {
   const details = [
     { icon: Wrench, label: "Appliance", value: visit.appliance },
     { icon: MapPin, label: "Location", value: visit.area + ", Bengaluru" },
-    { icon: Clock3, label: "Booked time", value: timeRange(visit.hour) + " IST" },
+    { icon: Clock3, label: "Booked time", value: active ? timeRange(visit.hour) + " IST" : "Cancelled" },
     { icon: Languages, label: "Booking language", value: visit.language ?? "No preference saved" },
   ]
   return (
@@ -57,20 +58,32 @@ export function App() {
   const [period, setPeriod] = useState<Period>("All")
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<string>()
-  const [visits, setVisits] = useState<Visit[]>()
+  const [data, setData] = useState<Roster>()
+  const [schedule, setSchedule] = useState(false)
   const [error, setError] = useState("")
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let disposed = false
-    api.visits().then(
-      data => { if (!disposed) setVisits(data) },
-      err => { if (!disposed) setError(err.message) },
-    )
-    return () => { disposed = true }
-  }, [attempt])
+    let timer: number
+    async function refresh() {
+      try {
+        const roster = await api.roster()
+        if (!disposed) {
+          setData(roster)
+          setError("")
+        }
+      } catch (err) {
+        if (!disposed) setError(err instanceof Error ? err.message : "Refresh failed")
+      } finally {
+        if (!disposed) timer = window.setTimeout(refresh, 10000)
+      }
+    }
+    void refresh()
+    return () => { disposed = true; window.clearTimeout(timer) }
+  }, [attempt, schedule])
 
-  if (!visits) return (
+  if (!data) return (
     <main className="panel mx-auto mt-12 max-w-lg space-y-4 p-6">
       <h1 className="text-xl font-semibold">Shramii call queue</h1>
       {error ? <>
@@ -81,7 +94,9 @@ export function App() {
       </> : <p role="status">Loading visits...</p>}
     </main>
   )
-  const { matches, current } = queueView(visits, query, period, selected)
+  const { matches, current } = queueView(data.visits, query, period, selected)
+  const active = new Set(data.slots.map(s => s.visit_id))
+  const day = data.slots[0]?.service_date
 
   return (
     <>
@@ -96,14 +111,20 @@ export function App() {
       <main className="mx-auto max-w-6xl px-4 py-7 sm:px-8 sm:py-10">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">Call queue</h1>
-            <p className="mt-1.5 text-sm text-slate-600">Review tomorrow’s {visits.length} repair visits before calling.</p>
+            <h1 className="text-3xl font-bold tracking-tight">{schedule ? "Technician schedule" : "Call queue"}</h1>
+            <p className="mt-1.5 text-sm text-slate-600">{active.size} reserved visits · {data.waiting.length} waiting · {data.reviews.length} for review</p>
           </div>
           <div className="flex items-center gap-2 text-sm font-medium">
-            <CalendarDays size={17} className="text-primary" aria-hidden /> Tomorrow · {tomorrow()}
+            <CalendarDays size={17} className="text-primary" aria-hidden /> {day ?? tomorrow()} · IST
+            <Button variant="ghost" className="border border-slate-200 bg-white" onClick={() => setSchedule(s => !s)}>
+              {schedule ? "Call queue" : "View schedule"}
+            </Button>
           </div>
         </div>
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        {error && <p role="alert" className="mb-3 text-sm text-red-700">Showing last saved schedule. {error}</p>}
+        {schedule ? <Schedule data={data} select={id => {
+          setSelected(id); setQuery(""); setPeriod("All"); setSchedule(false)
+        }} /> : <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
           <section className="panel overflow-hidden" aria-label="Repair visits">
             <div className="flex flex-wrap items-center justify-between gap-3 p-4">
               <label className="flex min-w-0 flex-auto items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 focus-within:ring-2 focus-within:ring-primary">
@@ -135,7 +156,7 @@ export function App() {
                     </span>
                   </span>
                   <span className="hidden text-slate-600 sm:block">{visit.appliance}</span>
-                  <span className="text-slate-600">{timeRange(visit.hour)}</span>
+                  <span className="text-slate-600">{active.has(visit.id) ? timeRange(visit.hour) : "Cancelled"}</span>
                   <ChevronRight size={16} aria-hidden className={current?.id === visit.id ? "text-primary" : "text-slate-400"} />
                 </button>
               ))}
@@ -145,8 +166,8 @@ export function App() {
               <Button variant="ghost" onClick={() => { setQuery(""); setPeriod("All") }}><X size={16} />Clear filters</Button>
             </div>}
           </section>
-          {current && <VisitDetails visit={current} />}
-        </div>
+          {current && <VisitDetails visit={current} active={active.has(current.id)} />}
+        </div>}
       </main>
     </>
   )

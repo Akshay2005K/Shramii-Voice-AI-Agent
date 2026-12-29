@@ -85,4 +85,5 @@ class Call(BaseModel):
     clarification_count: int = 0
     understanding: Literal["rules", "model", "fallback"] = "rules"
     provider: str | None = None  # Preserve historical snapshot labels.
+    decision: str | None = None
     faq_source: str | None = None

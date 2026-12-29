@@ -49,6 +49,7 @@ def test_change_of_plan(client):
 
 @pytest.mark.parametrize("question,source,answer", [
     ("How much is the inspection fee?", "inspection", "₹199"),
+    ("What are your charges for an inspection?", "inspection", "₹199"),
     ("How much does it cost to reschedule?", "rescheduling", "free"),
     ("भुगतान कैसे करूँ?", "payment", "यूपीआई"),
 ])

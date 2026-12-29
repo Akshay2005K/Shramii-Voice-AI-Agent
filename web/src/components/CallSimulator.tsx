@@ -91,6 +91,8 @@ export function CallSimulator({ visit }: { visit: Visit }) {
               {call.provider ? `Reply interpreted by ${call.provider}` : "AI unavailable · Using rules"}
             </p>
           )}
+          {call.faq_source && <p className="px-5 py-1 text-xs text-indigo-700">Service FAQ · {call.faq_source}</p>}
+          {call.decision && <p className="bg-teal-50 px-5 py-2 text-sm text-teal-900">{call.decision}</p>}
           {call.handoff && <p role="status" className="bg-amber-50 px-5 py-2 text-sm text-amber-900">
             Human review · {call.handoff}
           </p>}

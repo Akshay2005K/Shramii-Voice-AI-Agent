@@ -6,7 +6,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .dialogue import DIGITS, GREETING, PROMPTS, detect_language, has_time, question_answer
 from .models import Call, Language, Turn, Visit
-from .understanding import Interpretation, interpret
+from .understanding import FAQAnswer, Interpretation, interpret, invoke
 from .faq import retrieve
 
 HANDOFF = {
@@ -81,7 +81,7 @@ def build_agent(provider):
             intent = "language"
         elif not intent and text.translate(DIGITS).isdigit():
             intent = "unclear"
-        elif not intent and call.language and question_answer(text, call, state["visit"].area):
+        elif not intent and ("?" in text or (call.language and question_answer(text, call, state["visit"].area))):
             intent = "question"
         elif not intent and text.casefold().strip(".!?") in {"ok", "maybe", "not sure", "pata nahi", "no", "नहीं पता"}:
             intent = "unclear"
@@ -147,12 +147,22 @@ def build_agent(provider):
             return {"call": call, "intent": "unclear"}
         return {"call": call}
 
-    def faq(state: State):
+    async def faq(state: State):
         call = state["call"]
         language = call.language or "English"
         match = retrieve(state["text"], language)
         if match:
             call.faq_source, answer = match
+            if provider:
+                result = await invoke(provider, provider.faq_chain, {"policy": answer, "question": state["text"]})
+                if isinstance(result, FAQAnswer) and result.answer is None:
+                    return {"intent": "unknown", "call": call}
+                # Never introduce prices or drop qualifications from the retrieved policy.
+                if isinstance(result, FAQAnswer) and result.answer == answer:
+                    call.provider, call.understanding = provider.name, "model"
+                    answer = result.answer
+                else:
+                    call.understanding = "fallback"
             return {"call": call, "prefix": answer}
         if call.language:
             answer = question_answer(state["text"], call, state["visit"].area)

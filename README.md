@@ -38,7 +38,7 @@ Use only fictional data on a trusted local machine. The Compose services bind to
 - **PostgreSQL** keeps customers, explicit language preferences, opt-outs, visits, responses, escalations, the waiting list and schedule in related tables. Transactions protect call versions and the unique technician/date/hour constraint rejects double bookings. The [schema](backend/migrations/001_visits.sql) permits disjoint two-hour slots starting at 09, 11, 14 and 16.
 - **MongoDB** stores a versioned document per call update. Turns, extracted fields and decisions can vary by conversation. PostgreSQL saves the live snapshot and pending document together. The app retries delivery every five seconds and on startup. Stable document IDs make retries safe. Both databases must be reachable at startup.
 
-The first migration seeds ten visits for the next Bengaluru calendar day, three technicians and four additional waiting customers. These dates stay fixed on restart. The reservations are provisional. Cancelling releases a slot. Restarting the conversation preserves history and does not undo cancellation or opt-out. Automatic reassignment and finalization belong to the scheduling phase.
+The first migration seeds ten visits for the next Bengaluru calendar day, three technicians and four additional waiting customers. These dates stay fixed on restart. The reservations are provisional. Cancelling releases a slot. Restarting the conversation preserves history and does not undo cancellation or opt-out. The scheduling policy below applies to new replies.
 
 To inspect [tomorrow's schedule by technician](backend/queries/tomorrow.sql) from PowerShell at the repository root, run the following command. It returns no rows once the original service day is no longer tomorrow.
 
@@ -84,13 +84,32 @@ Try these scenarios on separate visits or restart between them.
 - With a model configured, press 1 and send `Motor noise, near Metro gate, after 3 PM`. Check `details`, `provider` and `understanding` on the call endpoint. Only text found in the reply can populate fields. The dashboard shows the provider for the latest interpreted reply. Local rules collect one detail at a time.
 - Choose **No answer** at the opening prompt or send `There is a burning smell` to see a review reason. Five unclear attempts at a question also trigger review. An explicit `do not call me again` blocks restart for that customer.
 
-The simulator records a preferred time. Automatic slot allocation is pending.
-
 ## Phase 5 FAQ and demo prices
 
-The [fictional catalogue](backend/faq.py) covers inspection (₹199, excluding parts and repairs), free rescheduling, payment methods and slot enquiries. The graph retrieves approved English or Hindi text using phrase matching and resumes the pending question. The latest call snapshot records the matching topic in `faq_source`. This initial lookup works offline. It does not generate new prices or confirm available slots.
+The [fictional catalogue](backend/faq.py) covers inspection (₹199, excluding parts and repairs), free rescheduling, payment methods and slot enquiries. The graph retrieves English or Hindi answers using phrases and an inverse document frequency weighted overlap score. Ambiguous matches go to review. LangChain sends the selected policy and the question to Groq. The agent accepts a verbatim answer or routes an explicit abstention to review. An invalid rewrite or unavailable provider falls back to the catalogue. The pending question resumes after an answer. The latest call snapshot records the matching topic in `faq_source`. The same retrieval index works offline. It does not generate new prices or confirm available slots.
 
 Try `How much is the inspection fee?` while entering a landmark. Then try `How much will the repair cost?` to see a human review case for an unknown estimate.
+
+## Phase 6 scheduling
+
+Choose **View schedule** for three technicians, four two-hour windows each, and the waiting list. Click a name to open the associated call. The board refreshes every ten seconds and on opening. Cancelled visits remain in the queue for transcript review.
+
+The simulator starts with ten provisional reservations. The [scheduler](backend/scheduling.py) prefers the existing technician and fits a complete window within the requested interval. Exact times must match a start at 09:00, 11:00, 14:00 or 16:00 IST. A reschedule requires a different start. A full or unsupported window keeps the existing reservation and opens a review. A successful move or cancellation offers the freed window to the first eligible waiting customer, provisionally. The customer must still confirm. No one is contacted.
+
+PostgreSQL serializes scheduling decisions with a transaction advisory lock and enforces a unique technician, service date and hour. A transaction writes the booking, waiting list, response, snapshot and pending MongoDB event together. Memory mode uses the same scheduling policy for one process. Existing seeded dates stay fixed. Use a fresh memory run to replay these examples.
+
+| Scenario | Example replies | Expected result |
+| --- | --- | --- |
+| Invalid key | 7 | Repeat menu and retain the input |
+| Missed call | Choose **No answer** | Review for follow-up |
+| Change of plans | 1, Actually I will not be home | Switch to rescheduling |
+| Vague time | Come sometime after lunch, maybe | Ask for a specific time |
+| Full window | Divya Nair, 3, Fan noise, Metro gate, 11 AM | Keep 9 AM and request review |
+| Urgent problem | Burning smell | Immediate review |
+| Unknown estimate | How much will the repair cost? | Review without quoting a price |
+| Opt-out | Do not call me again | Block further calls to the customer |
+
+For a successful move, use Divya on a fresh board with the same replies and **After 3 PM**. The 16:00 window becomes confirmed and Neha Jain receives the 09:00 vacancy. The waiting list drops from four to three.
 
 ## Try a bilingual conversation
 
@@ -111,15 +130,15 @@ Use [Swagger UI](http://127.0.0.1:8000/docs) to send requests or inspect [OpenAP
 | Method | Route | Result |
 | --- | --- | --- |
 | GET | `/api/health` | Service health and storage mode |
-| GET | `/api/customers` | Mock customers and saved preferences, including four extra customers in database mode |
+| GET | `/api/customers` | Mock customers and saved preferences, including four waiting customers at startup |
 | GET | `/api/visits` | Tomorrow’s ten visits in time order |
 | GET | `/api/technicians` | Three mock technicians |
 | GET | `/api/calls/{visit_id}` | Current call or a version-zero preview |
 | POST | `/api/calls/start` | Start or resume a call, or restart with `restart_version` |
 | POST | `/api/calls/respond` | Validate a reply and return the updated conversation |
 | WebSocket | `/api/ws/calls/{visit_id}` | Initial snapshot followed by updates for this visit |
-| GET | `/api/schedule`, `/api/escalations` | Reservations and review cases in database mode |
-| GET | `/api/waitlist` | Waiting customers in priority order in database mode |
+| GET | `/api/schedule`, `/api/escalations` | Provisional and confirmed reservations, and review reasons |
+| GET | `/api/waitlist` | Waiting customers in priority order |
 
 For example, send `{"visit_id":"SR-1001"}` to the start endpoint. On a fresh server the version is 1. Send `{"visit_id":"SR-1001","version":1,"text":"Hindi"}` to the respond endpoint. Use the returned version for each subsequent reply. Sending `{"visit_id":"SR-1001","restart_version":2}` to start resets that call if version 2 is still current.
 
@@ -137,5 +156,6 @@ Each change should be independently reviewable. Run the checks for the affected 
 2. FastAPI, REST, WebSocket updates and client integration.
 3. PostgreSQL and MongoDB storage, waitlist data and double-booking protection.
 4. LangGraph conversation routing, optional LangChain interpretation and human review.
-5. Initial bilingual FAQ lookup. Scheduling and LangSmith tracing follow later.
-5. The final evaluation covers the eight assignment cases, ten JSONL examples, diagrams and demo.
+5. Bilingual FAQ retrieval and grounded replies.
+6. Technician scheduling, review cases and waitlist promotion.
+7. LangSmith tracing and final evaluation. The final evaluation covers the eight assignment cases, ten JSONL examples, diagrams and demo.
