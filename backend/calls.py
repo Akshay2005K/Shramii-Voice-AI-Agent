@@ -17,7 +17,8 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
     agent = build_agent(build_provider())
     router = APIRouter(prefix="/api", tags=["Simulated calls"])
     write_lock = asyncio.Lock()
-    listeners: dict[str, set[asyncio.Queue[Call]]] = defaultdict(set)
+    listeners: dict[str, set[asyncio.Event]] = defaultdict(set)
+    roster_listeners: set[asyncio.Event] = set()
 
     def current(visit_id: str) -> Call:
         if visit_id not in visits:
@@ -54,11 +55,11 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
             if reason == "Opt-out":
                 blocked.add(visit.customer_id)
             calls[call.visit_id] = call
-        for queue in listeners[call.visit_id]:
-            # Snapshots contain all turns. A slow viewer only needs the latest one.
-            if queue.full():
-                queue.get_nowait()
-            queue.put_nowait(call)
+        for event in listeners.get(call.visit_id, ()):
+            event.set()
+        if call.step in {"cancelled", "done"} or call.handoff or visits[visit.id] != visit:
+            for event in roster_listeners:
+                event.set()
         logger.info("visit=%s version=%d step=%s", call.visit_id, call.version, call.step)
         return call
 
@@ -89,22 +90,23 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
         updated = result["call"]
         return await save(updated, body.text)
 
-    @router.websocket("/ws/calls/{visit_id}")
-    async def watch(socket: WebSocket, visit_id: str):
+    async def subscribe(socket: WebSocket, subscribers: set[asyncio.Event], snapshot):
         origin = socket.headers.get("origin")
-        if visit_id not in visits or (origin and origin not in origins):
+        if origin and origin not in origins:
             await socket.close(code=1008)
             return
         await socket.accept()
-        queue: asyncio.Queue[Call] = asyncio.Queue(maxsize=1)
-        listeners[visit_id].add(queue)
-        queue.put_nowait(current(visit_id))
+        # Register before the first snapshot. Slow clients need only the latest state.
+        changed = asyncio.Event()
+        subscribers.add(changed)
+        changed.set()
 
         async def stream(scope: anyio.CancelScope):
             try:
                 while True:
-                    snapshot = await queue.get()
-                    await socket.send_json(snapshot.model_dump())
+                    await changed.wait()
+                    changed.clear()
+                    await socket.send_json(snapshot())
             except (WebSocketDisconnect, OSError):
                 scope.cancel()
 
@@ -117,6 +119,17 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
                     await socket.close(code=1008)
                 group.cancel_scope.cancel()
         finally:
-            listeners[visit_id].discard(queue)
+            subscribers.discard(changed)
+
+    @router.websocket("/ws/calls/{visit_id}")
+    async def watch(socket: WebSocket, visit_id: str):
+        if visit_id not in visits:
+            await socket.close(code=1008)
+            return
+        await subscribe(socket, listeners[visit_id], lambda: current(visit_id).model_dump())
+
+    @router.websocket("/ws/roster")
+    async def watch_roster(socket: WebSocket):
+        await subscribe(socket, roster_listeners, lambda: {"type": "roster.refresh"})
 
     return router

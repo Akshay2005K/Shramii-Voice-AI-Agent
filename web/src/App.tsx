@@ -4,7 +4,7 @@ import {
   MapPin, Search, Wrench, X,
 } from "lucide-react"
 import { CallSimulator } from "@/components/CallSimulator"
-import { simulatorApi, type Roster } from "@/lib/api"
+import { simulatorApi, subscribeRoster, type Roster } from "@/lib/api"
 import { Schedule } from "@/components/Schedule"
 import { Button } from "@/components/ui/button"
 import { queueView, timeRange, type Period, type Visit } from "@/lib/queue"
@@ -63,25 +63,7 @@ export function App() {
   const [error, setError] = useState("")
   const [attempt, setAttempt] = useState(0)
 
-  useEffect(() => {
-    let disposed = false
-    let timer: number
-    async function refresh() {
-      try {
-        const roster = await api.roster()
-        if (!disposed) {
-          setData(roster)
-          setError("")
-        }
-      } catch (err) {
-        if (!disposed) setError(err instanceof Error ? err.message : "Refresh failed")
-      } finally {
-        if (!disposed) timer = window.setTimeout(refresh, 10000)
-      }
-    }
-    void refresh()
-    return () => { disposed = true; window.clearTimeout(timer) }
-  }, [attempt, schedule])
+  useEffect(() => subscribeRoster(api, setData, setError), [attempt])
 
   if (!data) return (
     <main className="panel mx-auto mt-12 max-w-lg space-y-4 p-6">
@@ -121,7 +103,10 @@ export function App() {
             </Button>
           </div>
         </div>
-        {error && <p role="alert" className="mb-3 text-sm text-red-700">Showing last saved schedule. {error}</p>}
+        {error && <p role="alert" className="mb-3 text-sm text-red-700">
+          Showing last saved schedule. {error}{" "}
+          <button className="underline" onClick={() => setAttempt(x => x + 1)}>Retry connection</button>
+        </p>}
         {schedule ? <Schedule data={data} select={id => {
           setSelected(id); setQuery(""); setPeriod("All"); setSchedule(false)
         }} /> : <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">

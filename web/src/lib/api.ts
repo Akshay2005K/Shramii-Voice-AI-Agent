@@ -43,6 +43,12 @@ export class ApiError extends Error {
 }
 
 export function simulatorApi(origin: string) {
+  function watch(path: string) {
+    const url = new URL("/api/ws/" + path, origin)
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+    return new WebSocket(url)
+  }
+
   async function request<T>(path: string, body?: object): Promise<T> {
     const url = new URL("/api/" + path, origin)
     try {
@@ -78,10 +84,74 @@ export function simulatorApi(origin: string) {
       request<Call>("calls/start", { visit_id, restart_version }),
     respond: (call: Call, text: string) =>
       request<Call>("calls/respond", { visit_id: call.visit_id, version: call.version, text }),
-    watch: (id: string) => {
-      const url = new URL("/api/ws/calls/" + encodeURIComponent(id), origin)
-      url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-      return new WebSocket(url)
-    },
+    watch: (id: string) => watch("calls/" + encodeURIComponent(id)),
+    watchRoster: () => watch("roster"),
+  }
+}
+
+export function subscribeRoster(
+  api: Pick<ReturnType<typeof simulatorApi>, "watchRoster" | "roster">,
+  update: (data: Roster) => void,
+  report: (message: string) => void,
+) {
+  let socket: WebSocket | undefined
+  let disposed = false
+  let loading = false
+  let dirty = false
+  let attempted = false
+  let delay = 1000
+  const offline = "Live updates disconnected. Reconnecting…"
+
+  async function refresh() {
+    attempted = true
+    // A change during a read needs one more pass, never overlapping reads.
+    if (loading) {
+      dirty = true
+      return
+    }
+    loading = true
+    do {
+      dirty = false
+      try {
+        const data = await api.roster()
+        if (!disposed && !dirty) {
+          update(data)
+          report(socket?.readyState === WebSocket.OPEN ? "" : offline)
+        }
+      } catch (err) {
+        if (!disposed) report(err instanceof Error ? err.message : "Refresh failed")
+      }
+    } while (!disposed && dirty)
+    loading = false
+  }
+
+  function connect() {
+    socket = api.watchRoster()
+    socket.onmessage = event => {
+      if (JSON.parse(event.data).type !== "roster.refresh") return
+      delay = 1000
+      void refresh()
+    }
+    socket.onclose = () => {
+      if (disposed) return
+      report(offline)
+      // Allow one initial read even when a proxy blocks upgrades.
+      if (!attempted) void refresh()
+      timer = setTimeout(connect, delay)
+      delay = Math.min(delay * 2, 30000)
+    }
+  }
+
+  // Defer the upgrade until after React StrictMode's initial cleanup.
+  let timer = setTimeout(connect, 0)
+  return () => {
+    disposed = true
+    clearTimeout(timer)
+    if (!socket) return
+    const previous = socket
+    previous.onmessage = previous.onclose = null
+    if (previous.readyState === WebSocket.CONNECTING) {
+      previous.onopen = () => previous.close(1000)
+    } else if (previous.readyState === WebSocket.OPEN) previous.close(1000)
   }
 }

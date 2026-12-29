@@ -92,7 +92,7 @@ Try `How much is the inspection fee?` while entering a landmark. Then try `How m
 
 ## Phase 6 scheduling
 
-Choose **View schedule** for three technicians, four two-hour windows each, and the waiting list. Click a name to open the associated call. The board refreshes every ten seconds and on opening. Cancelled visits remain in the queue for transcript review.
+Choose **View schedule** for three technicians, four two-hour windows each, and the waiting list. Click a name to open the associated call. The queue and schedule share one WebSocket subscription. They fetch the latest data on connection, after reconnecting and when the server reports a change. Idle dashboards do not poll. Cancelled visits remain in the queue for transcript review.
 
 The simulator starts with ten provisional reservations. The [scheduler](backend/scheduling.py) prefers the existing technician and fits a complete window within the requested interval. Exact times must match a start at 09:00, 11:00, 14:00 or 16:00 IST. A reschedule requires a different start. A full or unsupported window keeps the existing reservation and opens a review. A successful move or cancellation offers the freed window to the first eligible waiting customer, provisionally. The customer must still confirm. No one is contacted.
 
@@ -137,6 +137,7 @@ Use [Swagger UI](http://127.0.0.1:8000/docs) to send requests or inspect [OpenAP
 | POST | `/api/calls/start` | Start or resume a call, or restart with `restart_version` |
 | POST | `/api/calls/respond` | Validate a reply and return the updated conversation |
 | WebSocket | `/api/ws/calls/{visit_id}` | Initial snapshot followed by updates for this visit |
+| WebSocket | `/api/ws/roster` | Sends `roster.refresh` on connection and after roster changes |
 | GET | `/api/schedule`, `/api/escalations` | Provisional and confirmed reservations, and review reasons |
 | GET | `/api/waitlist` | Waiting customers in priority order |
 
