@@ -4,14 +4,15 @@ import { Button } from "@/components/ui/button"
 import { useCall } from "@/lib/useCall"
 import { VoiceControls } from "./VoiceControls"
 import { cn } from "@/lib/utils"
-import type { Visit } from "@/lib/queue"
+import type { Roster } from "@/lib/api"
+import { timeLabel, timeOptions, timeRange, type Visit } from "@/lib/queue"
 
 const options = {
   English: ["Confirm", "Cancel", "Reschedule"],
   Hindi: ["पुष्टि करें", "रद्द करें", "समय बदलें"],
 }
 
-export function CallSimulator({ visit }: { visit: Visit }) {
+export function CallSimulator({ visit, roster }: { visit: Visit, roster: Roster }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -38,6 +39,7 @@ export function CallSimulator({ visit }: { visit: Visit }) {
   const session = call.version > 0
   const latest = call.turns.at(-1)!
   const hindi = call.language === "Hindi"
+  const windows = call.step === "time" ? timeOptions(roster, visit.id, call.choice === "reschedule") : []
 
   async function send(text: string) {
     if (await submit("respond", text)) setDraft("")
@@ -117,7 +119,7 @@ export function CallSimulator({ visit }: { visit: Visit }) {
           {(error || unavailable) && <p role="alert" className="px-4 pt-2 text-sm text-red-700">
             {error || "Backend unavailable. Reconnecting…"}
           </p>}
-          {open && session && <VoiceControls call={call} disabled={pending} onDraft={text => {
+          {open && session && <VoiceControls call={call} draft={draft} disabled={pending} onDraft={text => {
             setDraft(text)
             input.current?.focus()
           }} />}
@@ -132,6 +134,34 @@ export function CallSimulator({ visit }: { visit: Visit }) {
               e.preventDefault()
               if (draft.trim()) send(draft)
             }}>
+              {windows.length > 0 && (
+                <fieldset lang={hindi ? "hi" : "en"} disabled={pending}>
+                  <legend className="mb-2 text-xs font-medium text-slate-600">
+                    {hindi ? "दो घंटे का स्लॉट चुनें (IST)" : "Choose a two-hour slot (IST)"}
+                  </legend>
+                  {call.suggested_hour != null && (
+                    <div className="mb-2 flex flex-wrap gap-2">
+                      <Button type="button" className="text-xs" onClick={() => send(hindi ? "हाँ" : "Yes")}>
+                        {hindi ? "हाँ" : "Yes"}, {timeRange(call.suggested_hour)}
+                      </Button>
+                      <Button type="button" variant="ghost" className="text-xs" onClick={() => send(hindi ? "नहीं" : "No")}>
+                        {hindi ? "नहीं" : "No thanks"}
+                      </Button>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    {windows.map(({ hour, booked, full, disabled }) => (
+                      <Button key={hour} type="button" variant="ghost" disabled={disabled}
+                        className="flex-col gap-0.5 border border-indigo-200 px-1 text-xs text-indigo-800 disabled:border-slate-200 disabled:text-slate-600"
+                        onClick={() => send(timeLabel(hour))}>
+                        {timeRange(hour)}
+                        {booked && <span className="text-[11px]">{hindi ? "मौजूदा बुकिंग" : "Current booking"}</span>}
+                        {full && <span className="text-[11px]">{hindi ? "भर गया" : "Full"}</span>}
+                      </Button>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
               {call.step === "menu" && call.language && (
                 <div className="flex flex-wrap gap-2" lang={hindi ? "hi" : "en"}>
                   {options[call.language].map((label, i) => (

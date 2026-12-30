@@ -58,6 +58,16 @@ def test_priority_and_exhaustion(client):
     assert client.get("/api/calls/SR-2001").status_code == 200
 
 
+def test_resolved_booking_clears_only_stale_review(client):
+    respond(client, "SR-1002", "There is a burning smell")
+    failed = respond(client, "SR-1003", "3", "Noise", "Metro", "11 AM")
+    client.post("/api/calls/start", json={"visit_id": "SR-1003", "restart_version": failed["version"]})
+    assert len(client.get("/api/escalations").json()) == 2
+    respond(client, "SR-1003", "1", "Noise", "Metro", "9 AM")
+    assert client.get("/api/escalations").json() == [
+        {"visit_id": "SR-1002", "reason": "Urgent appliance issue"}]
+
+
 @pytest.mark.parametrize("text,expected", [
     ("After 3 PM", [16]), ("9 AM to 11 AM", [9]), ("14:00", [14]),
     ("maybe after lunch", []), ("before 1 PM", [9, 11]), ("4 बजे", [16]),

@@ -1,0 +1,35 @@
+# Shramii technical review
+
+## A 20-minute walkthrough
+
+| Minutes | What to show | What to explain |
+| --- | --- | --- |
+| 0–2 | Call queue and technician board | Ten mock visits, three technicians, four waiting customers. All windows are two hours in Bengaluru time. |
+| 2–5 | Open SR-1001 in two tabs. Select Hindi, confirm, then switch to English. | The language can change without losing details. One WebSocket carries call snapshots. A separate event tells the dashboard to refresh after a roster change. |
+| 5–8 | Ask “Is the inspection free?” followed by “How much will the repair cost?” | Retrieval supplies the inspection fee and exclusions. The catalogue cannot estimate repairs. The agent asks a person to review instead of inventing a price. |
+| 8–11 | On a fresh SR-1003 request 11 AM, then restart and request 4 PM. | Three technicians are busy at 11. At 4 a new reservation can be made. The former 9 AM window goes to the first eligible waiter. The successful rebooking closes the obsolete slot review. |
+| 11–14 | Show the SQL and MongoDB queries in the README. | PostgreSQL enforces slot uniqueness. The same transaction queues a versioned document. MongoDB delivery can retry without duplicating a version. |
+| 14–17 | Show both linked traces and the separate Groq run. | Explain the failed booking, the model's limited role and how the fallback works. |
+| 17–20 | Show the eight cases, CI and integration diagram. | Discuss outage recovery, privacy, and what would change for a real booking platform. |
+
+Use separate mock sessions for demonstrations that change the schedule. A conversation restart does not undo a booking. A fresh in-memory run restores the example data.
+
+## Questions to rehearse
+
+**Why use LangGraph?** Each reply follows a state-dependent route. A question interrupts detail collection, and after an answer the pending field is requested again. The saved call holds the durable state between graph invocations.
+
+**What authority does Groq have?** It interprets language and extracts fields through a LangChain schema. Fields must be drawn from the reply. Explicit controls handle cancellation and opt-out. Scheduling and database writes stay in application code.
+
+**Is this semantic RAG?** It is lexical retrieval over a small bilingual catalogue. Phrases and weighted overlap retrieve approved information. Low-confidence questions go to review. A larger catalogue would justify measuring semantic retrieval against a held-out paraphrase set.
+
+**How do conflicting updates behave?** Two tabs can submit the same version. The first valid write advances it. The stale write gets HTTP 409 and must be reviewed against the current prompt. PostgreSQL separately enforces one technician per day and start time. Fixed disjoint windows make this sufficient for this demo.
+
+**Why are there eleven reservations after starting with ten?** Moving a visit fills an open slot. Offering the freed slot to a waiter adds a provisional visit. The board has capacity for twelve. A provisional offer still needs confirmation.
+
+**Why is the failed trace red?** The scheduler kept the reservation and opened human review. The evaluation wrapper raises BookingFailed to represent the unsuccessful booking. This does not crash the service. The public traces are deterministic rehearsals. The live Groq check separately exercises FastAPI in memory.
+
+**How does speech work?** Groq Whisper transcribes short recordings into editable drafts. No spoken phrase directly changes a booking.
+
+**What stays unresolved?** A successful booking closes outdated scheduling, no-answer and repeated-clarification cases. Safety incidents still need human attention. Call events preserve the previous decisions.
+
+**What are the production limits?** This demo uses a single API worker, fictional data and local sessions. It lacks production authentication, outbound calling and actual booking-platform writes. A production deployment needs authorized operators, consent, signed webhooks, a shared event channel and a retention policy. See [integration design](integration.md).

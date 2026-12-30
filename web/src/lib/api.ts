@@ -31,6 +31,7 @@ export type Call = {
   understanding: "rules" | "model" | "fallback"
   provider: string | null
   clarification_count: number
+  suggested_hour?: number | null
 }
 
 export class ApiError extends Error {

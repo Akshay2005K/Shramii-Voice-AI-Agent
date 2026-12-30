@@ -6,7 +6,7 @@ flowchart TD
   B -->|No| C[Offer English and Hindi]
   B -->|Yes| D[Play or display menu]
   C --> D
-  D --> E[Keypad, typed reply or reviewed dictation]
+  D --> E[Keypad, typed reply or reviewed Groq transcript]
   E --> F{Understand intent}
   F -->|Language switch| L[Repeat current prompt in selected language]
   L --> E
@@ -14,7 +14,8 @@ flowchart TD
   U -->|No| Q[Ask for clarification]
   Q --> E
   U -->|Yes| H[Human review with reason]
-  F -->|FAQ| R{Approved answer?}
+  F -->|FAQ| I[Rank approved policies by lexical and semantic similarity]
+  I --> R{Confident match?}
   R -->|Yes| S[Answer and resume question]
   S --> E
   R -->|No| H
@@ -22,9 +23,15 @@ flowchart TD
   F -->|Opt out| O[Block future calls]
   O --> H
   F -->|Cancel| X[Release reservation]
-  F -->|Confirm, reschedule or change of plan| G[Collect problem, landmark and time]
-  G -->|Missing field| E
-  G -->|Complete| T{Matching slot?}
+  F -->|Confirm or reschedule| G[Keep known details and update the visit choice]
+  G --> N
+  F -->|Details or corrections| M[Merge validated Groq fields and rule matches]
+  M --> N{What is missing?}
+  N -->|Problem, landmark or time| P[Ask only for the next missing detail]
+  P --> E
+  N -->|Complete| T{Matching slot?}
+  N -->|Unsupported time| J[Offer closest eligible window when available]
+  J --> E
   T -->|No| H
   T -->|Yes| V[Finalize technician and time]
   V -->|Moved| X

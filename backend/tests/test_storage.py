@@ -68,3 +68,27 @@ def test_database_roundtrip(monkeypatch):
         assert len(client.get("/api/waitlist").json()) == 3
         assert client.get("/api/customers").json()[0]["opted_out"]
         assert client.post("/api/calls/start", json={"visit_id": "SR-1001", "restart_version": 7}).status_code == 409
+        visit["visit_id"] = "SR-1003"
+        client.post("/api/calls/start", json=visit).raise_for_status()
+        for version, value in enumerate(["3", "Noise", "Metro", "11 AM"], 1):
+            call = reply(version, value)
+        assert call["handoff"] == "Requested slot full"
+        client.post("/api/calls/start", json=dict(**visit, restart_version=5)).raise_for_status()
+        for version, value in enumerate(["1", "Noise", "Metro", "9 AM"], 6):
+            call = reply(version, value)
+        assert call["decision"] == "Confirmed original slot"
+        assert all(r["visit_id"] != "SR-1003" for r in client.get("/api/escalations").json())
+
+    db = Storage()
+    try:
+        with db.engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE visits SET service_date = CURRENT_DATE - 2")
+        monkeypatch.setenv("SHRAMII_ROLL_DEMO_DATE", "1")
+        db.initialize()
+        with db.engine.connect() as conn:
+            assert len(conn.exec_driver_sql(query.read_text()).all()) == 10
+            assert conn.scalar(text("SELECT count(*) FROM call_responses")) > 4
+        assert db.snapshots()["SR-1003"].version == 10
+        assert db.events.find_one({"_id": "SR-1003:5"})["decision"] == "Requested slot full"
+    finally:
+        db.close()

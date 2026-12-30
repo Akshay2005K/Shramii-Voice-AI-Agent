@@ -5,10 +5,11 @@ from collections import defaultdict
 import anyio
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from .agent import build_agent
+from .agent import build_agent, tomorrow_question
 from .understanding import build_provider
-from .dialogue import opening
-from .models import Call, ReplyRequest, StartRequest, Visit
+from .dialogue import has_time, opening
+from .scheduling import BOOKING_REVIEWS, Board
+from .models import Assignment, Call, ReplyRequest, StartRequest, Visit
 
 logger = logging.getLogger("uvicorn.error.shramii.calls")
 
@@ -49,8 +50,11 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
                     visits[promoted.id] = promoted
                 if call.handoff:
                     escalations[visit.id] = call.handoff
-                elif call.decision and visit.id in board.slots:
-                    visits[visit.id] = visit.model_copy(update={"hour": board.slots[visit.id].hour})
+                elif call.decision:
+                    if escalations.get(visit.id) in BOOKING_REVIEWS:
+                        del escalations[visit.id]
+                    if visit.id in board.slots:
+                        visits[visit.id] = visit.model_copy(update={"hour": board.slots[visit.id].hour})
             reason = call.handoff
             if reason == "Opt-out":
                 blocked.add(visit.customer_id)
@@ -86,7 +90,17 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
         check_version(call, body.version)
         if call.step in {"done", "cancelled"}:
             raise HTTPException(409, "Restart the completed call to reply.")
-        result = await agent.ainvoke({"call": call, "text": body.text, "visit": visits[body.visit_id]})
+        state = {"call": call, "text": body.text, "visit": visits[body.visit_id]}
+        if tomorrow_question(body.text) is not None or has_time(body.text) or call.suggested_hour:
+            db = database()
+            snapshot = board
+            if db:
+                rows = await anyio.to_thread.run_sync(db.rows, "schedule")
+                techs = await anyio.to_thread.run_sync(db.rows, "technicians")
+                snapshot = Board([Assignment.model_validate(row) for row in rows], [], [t["id"] for t in techs])
+            state["reservation"] = snapshot.slots.get(body.visit_id)
+            state["available"] = snapshot.options(call)
+        result = await agent.ainvoke(state)
         updated = result["call"]
         return await save(updated, body.text)
 

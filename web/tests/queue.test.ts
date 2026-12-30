@@ -1,6 +1,22 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { queueView, timeRange, type Visit } from "../src/lib/queue.ts"
+import { queueView, timeOptions, timeRange, type Visit } from "../src/lib/queue.ts"
+
+test("slots respect capacity, date and the current booking", () => {
+  const roster = {
+    technicians: [{ id: "T1", name: "A" }],
+    slots: [9, 11, 14].map(hour => ({
+      visit_id: String(hour), technician_id: "T1", hour, finalized: false, reason: "",
+      service_date: hour === 14 ? "2027-01-02" : "2027-01-01",
+    })),
+  }
+  const enabled = (move: boolean) => timeOptions(roster, "9", move).filter(s => !s.disabled).map(s => s.hour)
+  assert.deepEqual(enabled(false), [9, 14, 16])
+  assert.deepEqual(enabled(true), [14, 16])
+  assert.deepEqual(timeOptions(roster, "missing", false), [])
+  roster.technicians.push({ id: "T2", name: "B" })
+  assert.deepEqual(enabled(true), [11, 14, 16])
+})
 
 const visits: Visit[] = [
   { id: "V1", customer_id: "A", customer: "Aditi Rao", area: "Jayanagar", appliance: "Fridge", hour: 9, language: null },

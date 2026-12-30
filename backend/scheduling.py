@@ -7,11 +7,13 @@ from .dialogue import DIGITS
 from .models import Assignment, Call, Visit
 
 WINDOWS = (9, 11, 14, 16)
+BOOKING_REVIEWS = {"Requested slot full", "No matching service window",
+                   "No active reservation", "No answer", "Repeated unclear replies"}
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
-def preferred_windows(text: str) -> list[int]:
-    """Accept only windows that satisfy the requested start or whole interval."""
+def requested_minutes(text: str) -> list[int]:
+    """Parse the requested start and optional end without rounding to a service slot."""
     value = text.casefold().translate(DIGITS).replace(".", "").strip()
     if re.search(r"\b(?:maybe|around|instead|except|not|or|today|day after tomorrow)\b|शायद|परसों", value):
         return []
@@ -34,6 +36,15 @@ def preferred_windows(text: str) -> list[int]:
         elif 1 <= hour <= 6 and not m and not re.search("सुबह|subah|morning", value):
             hour += 12
         minutes.append(hour * 60 + int(m or 0))
+    return minutes
+
+
+def preferred_windows(text: str) -> list[int]:
+    """Accept only windows that satisfy the requested start or whole interval."""
+    minutes = requested_minutes(text)
+    if not minutes:
+        return []
+    value = text.casefold()
     start = minutes[0]
     if len(minutes) == 2:
         if not re.search(r"[-–—]|\b(?:to|se|and)\b|से", value):
@@ -44,6 +55,13 @@ def preferred_windows(text: str) -> list[int]:
     if re.search(r"\b(?:after|baad|from)\b|बाद|से", value):
         return [h for h in WINDOWS if h*60 >= start]
     return [h for h in WINDOWS if h*60 == start]
+
+
+def nearest_window(request: str, available: list[int], current: int) -> int | None:
+    minutes = requested_minutes(request)
+    if not available or not minutes or (len(minutes) == 2 and minutes[0] >= minutes[1]):
+        return None
+    return min(available, key=lambda hour: (abs(hour * 60 - minutes[0]), hour != current, hour))
 
 
 class Board:
@@ -61,6 +79,15 @@ class Board:
         waiting = [dict(position=i, customer_id=f"W-{i}", customer=name, area=area, appliance=appliance)
                    for i, (name, area, appliance) in enumerate(WAITING, 1)]
         return cls(rows, waiting, techs)
+
+    def options(self, call: Call) -> list[int]:
+        old = self.slots.get(call.visit_id)
+        if not old:
+            return []
+        busy = {(s.hour, s.technician_id) for s in self.slots.values()
+                if s.service_date == old.service_date and s.visit_id != call.visit_id}
+        return [h for h in WINDOWS if (call.choice != "reschedule" or h != old.hour)
+                and any((h, t) not in busy for t in self.technicians)]
 
     def apply(self, call: Call) -> Visit | None:
         """Apply a terminal decision once, returning any promoted customer."""
@@ -87,6 +114,11 @@ class Board:
             match = next(((h, t) for h in hours for t in techs if (h, t) not in occupied), None)
             if not match:
                 self.review(call, "Requested slot full" if hours else "No matching service window")
+                alternatives = [f"{h:02}:00–{h+2:02}:00" for h in WINDOWS if h != old.hour
+                                and any((h, t) not in occupied for t in techs)]
+                if alternatives:
+                    label = " अभी खाली समय: " if call.language == "Hindi" else " Currently open windows: "
+                    call.turns[-1].text += label + ", ".join(alternatives) + " IST."
                 return None
             hour, tech = match
             call.decision = "Confirmed original slot" if hour == old.hour else "Moved to preferred time"

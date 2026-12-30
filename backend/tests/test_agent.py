@@ -40,11 +40,93 @@ def test_review(client, reply, reason):
         assert client.post("/api/calls/start", json={"visit_id": "SR-1003", "restart_version": 2}).status_code == 409
 
 
+def test_power_issue_and_tomorrow_question(client):
+    before = client.get("/api/schedule").json()
+    note = "There is a power issue now"
+    call = conversation(client, "1", note, note + ". Can you come tomorrow?")
+    assert call["details"] == {"problem": note}
+    assert call["step"] == "landmark" and not call["handoff"]
+    answer = call["turns"][-1]["text"]
+    assert "tomorrow" in answer and "09:00" in answer and "Which landmark" in answer
+    assert client.get("/api/schedule").json() == before
+    assert client.get("/api/escalations").json() == []
+    assert conversation(client, "Near metro", "4 PM")["step"] == "done"
+
+
+def test_tomorrow_during_time_question(client):
+    call = conversation(client, "1", "Motor noise", "Near school", "Can you come tomorrow?")
+    assert call["step"] == "time" and not call["handoff"]
+    assert call["details"] == {"problem": "Motor noise", "landmark": "Near school"}
+
+
+def test_tomorrow_in_hindi(client):
+    call = conversation(client, "1", "बिजली नहीं है। क्या आप कल आ सकते हैं?")
+    assert call["step"] == "landmark" and not call["handoff"]
+    assert "कल" in call["turns"][-1]["text"] and "09:00" in call["turns"][-1]["text"]
+
+
+def test_tomorrow_does_not_override_urgent_issue(client):
+    call = conversation(client, "1", "Power issue and sparks. Can you come tomorrow?")
+    assert call["handoff"] == "Urgent appliance issue"
+
+
+def test_power_issue_during_booking(client):
+    note = "But there is a power issue"
+    call = conversation(client, "1", "Motor noise", "Near Metro", note)
+    assert call["step"] == "time" and call["clarification_count"] == 0
+    assert call["details"] == {"problem": "Motor noise; " + note, "landmark": "Near Metro"}
+    assert "noted the power issue" in call["turns"][-1]["text"]
+    assert not call["handoff"] and call["understanding"] == "rules"
+    result = client.post("/api/calls/respond", json={
+        "visit_id": "SR-1003", "version": call["version"], "text": "4 PM"}).json()
+    assert result["step"] == "done" and not result["handoff"]
+
+
+def test_power_issue_before_landmark(client):
+    call = conversation(client, "1", "Motor noise", "बिजली नहीं है")
+    assert call["step"] == "landmark" and "बिजली" in call["turns"][-1]["text"]
+
+
+def test_urgent_power_issue(client):
+    call = conversation(client, "1", "Motor noise", "Near Metro", "Power issue and sparks")
+    assert call["handoff"] == "Urgent appliance issue"
+
+
 def test_change_of_plan(client):
     call = conversation(client, "7", "confirm", "Motor noise", "Actually, I will not be home")
     assert call["choice"] == "reschedule" and call["step"] == "landmark"
     assert call["details"] == {"problem": "Motor noise"}
     assert len(call["turns"]) == 9
+
+
+@pytest.mark.parametrize("reply", ["Not sure what time", "After lunch", "पता नहीं"])
+def test_wrong_problem_reprompts(client, reply):
+    call = conversation(client, "1", reply)
+    assert call["step"] == "problem" and call["details"] == {}
+    assert call["clarification_count"] == 1
+
+
+@pytest.mark.parametrize("reply,field", [("4 PM", "time"), ("Near the metro", "landmark")])
+def test_early_detail_does_not_replace_problem(client, reply, field):
+    call = conversation(client, "1", reply)
+    assert call["step"] == "problem" and call["details"] == {field: reply}
+    assert call["clarification_count"] == 0 and reply in call["turns"][-1]["text"]
+
+
+def test_early_time_and_additional_symptom(client):
+    call = conversation(client, "1", "Fan noise", "After 3 PM", "Not working")
+    assert call["step"] == "landmark"
+    assert call["details"] == {"problem": "Fan noise; Not working", "time": "After 3 PM"}
+    booked = conversation(client, "Metro gate")
+    assert booked["step"] == "done" and "16:00" in booked["turns"][-1]["text"]
+
+
+@pytest.mark.parametrize("question", ["Is the inspection free?", "Do you charge for checking?",
+                                      "जांच फ्री है?", "Is there a diagnostic fee?"])
+def test_fee_paraphrases(client, question):
+    call = conversation(client, "1", question)
+    assert call["faq_source"] == "inspection" and "199" in call["turns"][-1]["text"]
+    assert call["step"] == "problem"
 
 
 @pytest.mark.parametrize("question,source,answer", [
@@ -64,6 +146,59 @@ def test_faq_resumes_pending_question(client, question, source, answer):
 def test_unlisted_faq(client):
     call = conversation(client, "1", "Is there a warranty?")
     assert call["handoff"] == "Unanswered question" and not call["details"]
+
+
+@pytest.mark.parametrize("text", [
+    "It's not cooling, I live near Jayanagar Metro Station, and I prefer 4 PM",
+    "4 PM, near Jayanagar Metro Station, motor noise",
+    "motor noise near Metro gate after 3 PM",
+    "मोटर खराब है, मेट्रो के पास, शाम चार बजे",
+])
+def test_multi_detail_rules(client, text):
+    call = conversation(client, "1", text)
+    assert call["step"] == "done" and not call["handoff"]
+    assert set(call["details"]) == {"problem", "landmark", "time"}
+    assert "16:00" in call["turns"][-1]["text"]
+
+
+def test_correction_and_faq(client):
+    call = conversation(client, "1", "Near the park", "Actually, near Metro gate", "4 PM",
+                        "What is the inspection fee?")
+    assert call["details"] == {"landmark": "near Metro gate", "time": "4 PM"}
+    assert call["step"] == "problem" and "199" in call["turns"][-1]["text"]
+    changed = conversation(client, "Actually, 2 PM", "Motor noise")
+    assert "14:00" in changed["turns"][-1]["text"]
+
+
+@pytest.mark.parametrize("text", ["between 9am and 10am", "9 AM or 4 PM", "not at 4 PM", "maybe 4 PM"])
+def test_no_silent_time_substitution(client, text):
+    before = client.get("/api/schedule").json()
+    call = conversation(client, "1", "Motor noise", "Near school", text)
+    assert call["step"] == "time" and "time" not in call["details"]
+    assert client.get("/api/schedule").json() == before
+    assert not call["handoff"] and "two-hour" in call["turns"][-1]["text"]
+
+
+def test_symptom_onset_is_not_a_booking_time(client):
+    call = conversation(client, "1", "Near the park", "The fridge stopped at 4 PM")
+    assert call["step"] == "time" and "time" not in call["details"]
+    assert "fridge stopped" in call["details"]["problem"]
+
+
+def test_groq_unavailable_multi_detail(monkeypatch):
+    from backend import calls
+    from backend.understanding import Provider
+    from langchain_core.runnables import RunnableLambda
+
+    def offline(payload):
+        raise TimeoutError()
+
+    chain = RunnableLambda(offline)
+    monkeypatch.setattr(calls, "build_provider", lambda: Provider("Groq", chain, chain, 1))
+    with TestClient(create_app("memory")) as session:
+        call = conversation(session, "3", "Motor noise, near school, 4 PM")
+        assert call["understanding"] == "fallback" and call["step"] == "done"
+        assert "16:00" in call["turns"][-1]["text"]
 
 
 def test_model_transport(monkeypatch):
@@ -87,7 +222,8 @@ def test_model_transport(monkeypatch):
         call = conversation(session, "1", "motor noise near Metro gate after 3 PM")
         assert call["understanding"] == "model" and call["step"] == "done"
         assert call["provider"] == "Groq"
-        assert call["details"] == {"problem": "motor noise", "landmark": "Metro gate", "time": "3 PM"}
+        assert call["details"] == {"problem": "motor noise", "landmark": "Metro gate", "time": "after 3 PM"}
+        assert not call["handoff"] and "16:00" in call["turns"][-1]["text"]
         session.post("/api/calls/start", json={"visit_id": "SR-1003", "restart_version": 3})
         call = conversation(session, "1", "Broken fan")
         assert call["understanding"] == "fallback"

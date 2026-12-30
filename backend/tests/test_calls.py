@@ -85,6 +85,9 @@ def test_reschedule_with_mixed_language_and_neutral_landmark(client):
     call = respond(client, call, "Jayanagar Metro")
     assert call["language"] == "Hindi"
     call = respond(client, call, "कल सुबह दस बजे")
+    assert call["step"] == "time" and not call["handoff"]
+    assert "स्लॉट" in call["turns"][-1]["text"]
+    call = respond(client, call, "शाम चार बजे")
     assert call["step"] == "done"
 
 

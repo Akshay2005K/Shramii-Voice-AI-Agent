@@ -1,23 +1,9 @@
 import { useEffect, useRef, useState } from "react"
-import { Mic, Square, Volume2, VolumeX } from "lucide-react"
+import { Mic, Volume2, VolumeX } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { Call } from "@/lib/api"
-
-type Recognition = {
-  lang: string
-  start(): void
-  abort(): void
-  onresult: (event: { results: SpeechRecognitionResultList }) => void
-  onerror: (event: { error: string }) => void
-  onend: () => void
-}
-type SpeechWindow = Window & {
-  SpeechRecognition?: new () => Recognition
-  webkitSpeechRecognition?: new () => Recognition
-}
-
-const browser = window as SpeechWindow
-const Recognizer = browser.SpeechRecognition ?? browser.webkitSpeechRecognition
+import { recordReply } from "@/lib/recording"
+import { landmarkOptions } from "@/lib/speech"
 const output = window.speechSynthesis
 
 function spokenChoice(text: string) {
@@ -28,19 +14,23 @@ function spokenChoice(text: string) {
 
 type Props = {
   call: Call
+  draft: string
   disabled: boolean
   onDraft: (text: string) => void
 }
 
-export function VoiceControls({ call, disabled, onDraft }: Props) {
-  const mic = useRef<Recognition | null>(null)
+export function VoiceControls({ call, draft, disabled, onDraft }: Props) {
+  const recorder = useRef<ReturnType<typeof recordReply> | null>(null)
+  const [recording, setRecording] = useState<"idle" | "starting" | "recording" | "uploading">("idle")
   const current = useRef<SpeechSynthesisUtterance | null>(null)
-  const [listening, setListening] = useState(false)
   const [readAloud, setReadAloud] = useState(false)
   const [notice, setNotice] = useState("")
+  const [choices, setChoices] = useState<{ original: string, options: string[] }>()
   const locale = call.language === "Hindi" ? "hi-IN" : "en-IN"
   const reply = call.turns.at(-1)?.text ?? ""
   const finished = call.step === "done" || call.step === "cancelled"
+
+  const canRecord = typeof MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia
 
   function silence() {
     if (current.current) {
@@ -50,14 +40,14 @@ export function VoiceControls({ call, disabled, onDraft }: Props) {
   }
 
   function abort() {
-    const active = mic.current
-    mic.current = null
-    active?.abort()
+    recorder.current?.cancel()
+    recorder.current = null
   }
 
   // A remote turn or restart invalidates the pending recording.
   useEffect(() => {
-    setListening(false)
+    setChoices(undefined)
+    setRecording("idle")
     setNotice("")
     if (readAloud && !disabled && reply) {
       for (const line of reply.split("\n").filter(Boolean)) {
@@ -74,73 +64,72 @@ export function VoiceControls({ call, disabled, onDraft }: Props) {
     return () => { abort(); silence() }
   }, [readAloud, disabled, call.version, call.language, locale, reply])
 
-  function dictate() {
-    if (!Recognizer || mic.current) return
+  function accept(text: string) {
+    if (!text || text.length > 500) return setNotice("Please record a short reply.")
+    const digit = call.step === "menu" ? spokenChoice(text) : undefined
+    if (call.step === "landmark") setChoices({ original: text, options: landmarkOptions(text) })
+    onDraft(digit ?? text)
+    setNotice("Review your reply and press Send.")
+  }
+
+  function record() {
     silence()
-    setNotice("")
-    try {
-      const active = new Recognizer()
-      active.lang = locale
-      mic.current = active
-      active.onresult = event => {
-        if (mic.current !== active) return
-        const text = event.results[0]?.[0]?.transcript.trim()
-        if (!text) return
-        if (text.length > 500) setNotice("Reply too long. Please record a shorter answer.")
-        else {
-          const digit = call.step === "menu" ? spokenChoice(text) : undefined
-          onDraft(digit ?? text)
-          setNotice("Review your reply and press Send.")
-        }
-        abort()
-        setListening(false)
-      }
-      active.onerror = event => {
-        if (mic.current !== active) return
-        setNotice(event.error === "not-allowed" || event.error === "service-not-allowed"
-          ? "Microphone blocked. Allow access or type a reply."
-          : "Could not hear a reply. Try again or type instead.")
-        mic.current = null
-        setListening(false)
-      }
-      active.onend = () => {
-        if (mic.current === active) {
-          mic.current = null
-          setListening(false)
-        }
-      }
-      setListening(true)
-      active.start()
-    } catch {
-      mic.current = null
-      setListening(false)
-      setNotice("Microphone unavailable. Type a reply instead.")
-    }
+    setChoices(undefined)
+    setRecording("starting")
+    setNotice("Opening microphone. Wait for Speak now.")
+    recorder.current = recordReply(locale === "hi-IN" ? "hi" : "en", call.step, text => {
+      setRecording("idle")
+      accept(text)
+    }, error => {
+      setRecording("idle")
+      setNotice(error)
+    }, () => {
+      setRecording("uploading")
+      setNotice("Transcribing with Groq…")
+    }, () => {
+      setRecording("recording")
+      setNotice("Speak now. Finish to send audio to Groq, or cancel. Auto-send after 20 seconds.")
+    })
   }
 
   return (
     <div className="border-t border-slate-200 px-4 py-2 text-xs text-slate-600">
-      <div className="flex flex-wrap gap-2">
-        {!finished && <Button type="button" variant="ghost" className="bg-indigo-50 px-2 text-xs text-primary"
-          disabled={disabled || !Recognizer} aria-pressed={listening}
-          onClick={() => {
-            if (!listening) return dictate()
+      <div className="flex flex-wrap gap-1">
+        {recording !== "idle" ? <>
+          {recording === "recording" && <Button type="button" onClick={() => recorder.current?.finish()}>
+            Finish & transcribe
+          </Button>}
+          <Button type="button" variant="ghost" onClick={() => {
             abort()
-            setListening(false)
-          }}>
-          {listening ? <Square size={14} /> : <Mic size={15} />}
-          {listening ? "Stop listening" : "Dictate · " + locale}
-        </Button>}
+            setRecording("idle")
+            setNotice("")
+          }}>Cancel</Button>
+        </> : <>
+        {!finished && canRecord && (
+          <Button type="button" disabled={disabled} onClick={record} className="px-2 text-xs">
+            <Mic size={15} />Record with Groq
+          </Button>
+        )}
         <Button type="button" variant="ghost" className="px-2 text-xs" aria-pressed={readAloud}
-          disabled={!output || listening} onClick={() => setReadAloud(value => !value)}>
+          disabled={!output} onClick={() => setReadAloud(value => !value)}>
           {readAloud ? <VolumeX size={15} /> : <Volume2 size={15} />}
           {readAloud ? "Mute replies" : "Read replies aloud"}
         </Button>
+        </>}
       </div>
+      {choices && draft === choices.original && choices.options.length > 0 &&
+        <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="Landmark alternatives">
+          <span>Did you mean?</span>
+          {choices.options.map(text => (
+            <Button type="button" variant="ghost" key={text} disabled={disabled}
+              className="max-w-full whitespace-normal break-words bg-indigo-50 px-2 py-1 text-xs text-primary"
+              onClick={() => { setChoices(undefined); onDraft(text) }}>{text}</Button>
+          ))}
+        </div>}
       <p role="status" className="mt-1">
-        {notice || (listening ? "Listening…" : !finished && (!Recognizer
-          ? "Dictation unavailable in this browser. Type your reply."
-          : "Use mock details. Your browser may process speech online."))}
+        {notice || (!finished && (canRecord
+          ? "Use mock details. Audio goes to Groq on Finish or after 20 seconds."
+          : "Recording unavailable. Type your reply."))}
       </p>
     </div>
   )

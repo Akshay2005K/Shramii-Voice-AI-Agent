@@ -83,6 +83,7 @@ class Call(BaseModel):
     turns: list[Turn]
     handoff: str | None = None
     clarification_count: int = 0
+    suggested_hour: Literal[9, 11, 14, 16] | None = None
     understanding: Literal["rules", "model", "fallback"] = "rules"
     provider: str | None = None  # Preserve historical snapshot labels.
     decision: str | None = None

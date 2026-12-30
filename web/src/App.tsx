@@ -20,7 +20,8 @@ function tomorrow() {
   return india.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" })
 }
 
-function VisitDetails({ visit, active }: { visit: Visit, active: boolean }) {
+function VisitDetails({ visit, roster }: { visit: Visit, roster: Roster }) {
+  const active = roster.slots.some(slot => slot.visit_id === visit.id)
   const details = [
     { icon: Wrench, label: "Appliance", value: visit.appliance },
     { icon: MapPin, label: "Location", value: visit.area + ", Bengaluru" },
@@ -49,7 +50,7 @@ function VisitDetails({ visit, active }: { visit: Visit, active: boolean }) {
           </div>
         ))}
       </dl>
-      <CallSimulator key={visit.id} visit={visit} />
+      <CallSimulator key={visit.id} visit={visit} roster={roster} />
     </aside>
   )
 }
@@ -151,7 +152,7 @@ export function App() {
               <Button variant="ghost" onClick={() => { setQuery(""); setPeriod("All") }}><X size={16} />Clear filters</Button>
             </div>}
           </section>
-          {current && <VisitDetails visit={current} active={active.has(current.id)} />}
+          {current && <VisitDetails visit={current} roster={data} />}
         </div>}
       </main>
     </>

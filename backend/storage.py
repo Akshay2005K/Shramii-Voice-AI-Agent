@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, text
 
 from .data import CUSTOMERS, TECHNICIANS, VISITS, WAITING
 from .models import Assignment, Call
-from .scheduling import Board
+from .scheduling import BOOKING_REVIEWS, Board
 
 logger = logging.getLogger("uvicorn.error.shramii.storage")
 QUERIES = {
@@ -62,8 +62,23 @@ class Storage:
                 if path.name == "001_visits.sql":
                     seed(conn)
                 conn.execute(text("INSERT INTO migrations VALUES (:name)"), {"name": path.name})
+            if os.getenv("SHRAMII_ROLL_DEMO_DATE") == "1":
+                self.roll_demo_date(conn)
         self.events.create_index([("human_handoff", 1), ("visit_id", 1)])
         self.flush()
+
+    @staticmethod
+    def roll_demo_date(conn):
+        """Move only the simulator's single seeded day. Preserve all call history."""
+        days = conn.execute(text("SELECT id, service_date FROM visits FOR UPDATE")).all()
+        conn.execute(text("SELECT pg_advisory_xact_lock(184033)"))
+        ids = {row.id for row in days}
+        if not set(VISITS) <= ids <= set(VISITS) | {f"SR-{2000+i}" for i in range(1, len(WAITING)+1)}:
+            return
+        if len({row.service_date for row in days}) != 1:
+            return
+        conn.execute(text("""UPDATE visits SET service_date = (now() AT TIME ZONE 'Asia/Kolkata')::date + 1
+                             WHERE service_date <= (now() AT TIME ZONE 'Asia/Kolkata')::date"""))
 
     def close(self):
         self.mongo.close()
@@ -135,6 +150,9 @@ class Storage:
             if reason:
                 conn.execute(text("""INSERT INTO escalations VALUES (:id,:reason)
                     ON CONFLICT (visit_id) DO UPDATE SET reason=:reason"""), args)
+            elif call.decision:
+                conn.execute(text("DELETE FROM escalations WHERE visit_id=:id AND reason=ANY(:reasons)"),
+                             {"id": call.visit_id, "reasons": list(BOOKING_REVIEWS)})
             conn.execute(text("INSERT INTO mongo_outbox VALUES (:id,:version,:event)"), args)
         return True
 

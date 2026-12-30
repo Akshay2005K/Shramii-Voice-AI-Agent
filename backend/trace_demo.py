@@ -81,14 +81,41 @@ async def verify(client, project, run_id, expect_error):
     raise SystemExit(f"Could not verify trace {run_id} in project {project}.")
 
 
-async def run(upload=False):
+@ls.traceable(name="Groq repair visit via FastAPI")
+async def live_booking():
+    from httpx import ASGITransport, AsyncClient
+    from .main import create_app
+
+    async with AsyncClient(transport=ASGITransport(app=create_app("memory")),
+                           base_url="http://localhost") as api:
+        visit = {"visit_id": "SR-1003"}
+        call = (await api.post("/api/calls/start", json=visit)).raise_for_status().json()
+        model_turns = 0
+        for text in ["3", "Motor noise", "Metro gate", "4 PM"]:
+            response = await api.post("/api/calls/respond", json={
+                **visit, "version": call["version"], "text": text})
+            call = response.raise_for_status().json()
+            print("Step", call["step"], call["provider"] or call["understanding"], sorted(call["details"]))
+            model_turns += int(call["provider"] == "Groq")
+        slots = (await api.get("/api/schedule")).raise_for_status().json()
+        by_id = {slot["visit_id"]: slot for slot in slots}
+        if not model_turns or not by_id["SR-1003"]["finalized"] or by_id["SR-1003"]["hour"] != 16 or "SR-2001" not in by_id:
+            raise RuntimeError("Groq interpretation or final booking was not verified.")
+        return {"model_turns": model_turns, "details": call["details"], "decision": call["decision"]}
+
+
+async def run(upload=False, groq=False):
     client = None
     project = os.getenv("LANGSMITH_PROJECT") or "shramii-demo"
     if upload:
         client = connect(project)
     ids = []
     with ls.tracing_context(enabled=upload, project_name=project, client=client, parent=False):
-        for time in ("4 PM", "11 AM"):
+        if groq:
+            ids.append(uuid4())
+            result = await live_booking(langsmith_extra={"run_id": ids[0]})
+            print("Groq turns:", result["model_turns"], result["decision"])
+        for time in (() if groq else ("4 PM", "11 AM")):
             run_id = uuid4()
             ids.append(run_id)
             try:
@@ -113,8 +140,10 @@ if __name__ == "__main__":
     load_dotenv(Path(__file__).with_name(".env"))
     parser = argparse.ArgumentParser()
     parser.add_argument("--upload", action="store_true")
+    parser.add_argument("--groq", action="store_true", help="Run one live Groq booking instead of the two rehearsals.")
+    args = parser.parse_args()
     try:
-        asyncio.run(run(parser.parse_args().upload))
+        asyncio.run(run(upload=args.upload, groq=args.groq))
     except (LangSmithError, APIError) as exc:
         raise SystemExit(
             f"LangSmith verification failed ({type(exc).__name__}). "

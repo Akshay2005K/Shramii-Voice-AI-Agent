@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .calls import call_routes
+from .speech import transcribe
 from .scheduling import Board
 from .data import CUSTOMERS, TECHNICIANS, VISITS, WAITING_CUSTOMERS
 from .models import Assignment, Customer, Escalation, Technician, Visit
@@ -128,6 +129,7 @@ def create_app(storage=None) -> FastAPI:
     def waitlist():
         return db.rows("waitlist") if db else list(board.waiting)
 
+    app.post("/api/speech/transcribe")(transcribe)
     app.include_router(call_routes(origins, visits_by_id, calls, blocked, lambda: db, reviews, board))
     return app
 

@@ -3,6 +3,7 @@ import re
 from math import log
 
 from .models import Language
+from .semantic import semantic_scores
 
 
 # Each entry contains search phrases and approved English and Hindi copy.
@@ -61,20 +62,45 @@ def score(query: set[str], alias: set[str]) -> float:
     return sum(WEIGHTS[t] for t in overlap) / sum(WEIGHTS.get(t, 1) for t in query | alias)
 
 
-def retrieve(text: str, language: Language) -> tuple[str, str] | None:
+def retrieve(text: str, language: Language, *, semantic=False) -> tuple[str, str] | None:
     value = " ".join(text.casefold().split())
-    if re.search(r"repair (?:cost|price|charge)|cost of (?:the )?repair|warranty|refund", value):
+    if re.search(r"repair (?:cost|price|charge)|cost of (?:the )?repair|warranty|refund|"
+                 r"\b(?:parts?|fixing|cancel(?:led|ing|ling|lation)?|insurance|insured|discount|guarantee)\b|"
+                 r"वारंटी|पुर्जे|रिफंड|"
+                 r"repair.*(?:free|how much)|(?:free|how much).*repair|मरम्मत.*(?:मुफ्त|फ्री|कितन)", value):
         return None
     matches = []
     for source, (phrases, english, hindi) in CATALOGUE.items():
         if any(re.search(r"(?<!\w)" + re.escape(phrase) + r"s?(?!\w)", value) for phrase in phrases):
             matches.append((source, hindi if language == "Hindi" else english))
+    # Pair the subject with a pricing signal even when the words are far apart.
+    price = re.search(r"\b(?:free|complimentary|pay|paid|costs?|fees?|charges?|charged|how much|"
+                      r"muft|kitn[ai]|paisa|paise)\b|मुफ्त|मुफ़्त|फ्री|शुल्क|कितन|पैसे", value)
+    if price and not re.search(r"\b(?:free slots?|pay (?:with|via|by|in)|payment methods?)\b", value):
+        for source, subject in (
+            ("inspection", r"\b(?:inspection|inspecting|checkup|checking|diagnostic)\b|जाँच|जांच|निरीक्षण"),
+            ("rescheduling", r"\breschedul(?:e|ing)\b|change (?:the |my )?(?:time|slot|visit)|समय बदल"),
+        ):
+            if re.search(subject, value) and not any(key == source for key, _ in matches):
+                _, english, hindi = CATALOGUE[source]
+                matches.append((source, hindi if language == "Hindi" else english))
+        if not matches and re.search(r"\b(?:visit|visiting)\b", value):
+            _, english, hindi = CATALOGUE["inspection"]
+            matches.append(("inspection", hindi if language == "Hindi" else english))
     if matches:
         return matches[0] if len(matches) == 1 else None
     query = terms(value)
     ranked = sorted(((max(score(query, alias) for alias in aliases), topic)
                      for topic, aliases in INDEX.items()), reverse=True)
     best, source = ranked[0]
-    if best < 0.6 or best - ranked[1][0] < 0.15:
+    if best >= 0.6 and best - ranked[1][0] >= 0.15:
+        return source, CATALOGUE[source][2 if language == "Hindi" else 1]
+    if not semantic:
+        return None
+    dense = semantic_scores(value)
+    # Require semantic evidence, then use lexical overlap to rerank close candidates.
+    fused = sorted(((dense[key] + 0.25 * lexical, key) for lexical, key in ranked), reverse=True)
+    best, source = fused[0]
+    if dense[source] < 0.72 or best - fused[1][0] < 0.09:
         return None
     return source, CATALOGUE[source][2 if language == "Hindi" else 1]

@@ -21,9 +21,18 @@ def check_voice(browser):
     page = browser.new_page(viewport={"width": 390, "height": 844})
     page.add_init_script("""
         window.spoken = []
-        window.SpeechRecognition = class {
-            start() { window.mic = this }
-            abort() { this.aborted = true }
+        Object.defineProperty(navigator.mediaDevices, "getUserMedia", {value: async () => ({
+            getTracks: () => [{ stop() { window.released = true } }]
+        })})
+        window.MediaRecorder = class {
+            static isTypeSupported() { return true }
+            constructor(stream) { this.stream = stream; this.mimeType = "audio/webm" }
+            start() { this.state = "recording"; window.released = false }
+            stop() {
+                this.state = "inactive"
+                this.ondataavailable({data: new Blob(["audio"])})
+                this.onstop()
+            }
         }
         Object.defineProperty(window, "speechSynthesis", {value: {
             speak: u => window.spoken.push([u.lang, u.text]),
@@ -37,22 +46,41 @@ def check_voice(browser):
     button(page, "Read replies aloud").click()
     page.wait_for_function("spoken.length >= 2")
     assert page.evaluate("spoken.slice(-2).map(item => item[0])") == ["en-IN", "hi-IN"]
-    button(page, "Dictate · en-IN").click()
-    page.evaluate("mic.onerror({error: 'not-allowed'})")
-    expect(page.get_by_text("Microphone blocked.", exact=False)).to_be_visible()
+    uploads = []
+    def transcribe(route):
+        uploads.append(route.request.url)
+        route.fulfill(json={"text": "Near Jayanagar Metro Station" if "step=landmark" in route.request.url else "One."})
+    page.route("**/api/speech/transcribe**", transcribe)
+    button(page, "Record with Groq").click()
+    button(page, "Finish & transcribe").wait_for()
+    button(page, "Cancel").click()
+    assert page.evaluate("released") and not uploads
     send(page, "Hindi")
-    button(page, "Dictate · hi-IN").click()
-    assert page.evaluate("mic.lang") == "hi-IN"
-    page.evaluate("mic.onresult({results: [[{transcript:'एक'}]]})")
+    button(page, "Record with Groq").click()
+    button(page, "Finish & transcribe").click()
     draft = page.get_by_role("textbox", name="Customer reply")
     expect(draft).to_have_value("1")
-    customers = page.get_by_role("log").get_by_text("Customer", exact=True)
-    expect(customers).to_have_count(1)
-    button(page, "Send reply").click()
-    expect(customers).to_have_count(2)
-    button(page, "Dictate · hi-IN").click()
+    assert "language=hi" in uploads[-1]
+    button(page, "Record with Groq").click()
+    button(page, "Finish & transcribe").wait_for()
     button(page, "Close simulation").click()
-    page.wait_for_function("mic.aborted && stopped")
+    page.wait_for_function("released")
+    assert len(uploads) == 1
+    page.get_by_role("button", name="Divya Nair", exact=False).click()
+    button(page, "Simulate call").click()
+    send(page, "1")
+    send(page, "Motor noise")
+    expect(page.get_by_role("log")).to_contain_text("Which landmark")
+    button(page, "Record with Groq").click()
+    button(page, "Finish & transcribe").click()
+    expect(draft).to_have_value("Near Jayanagar Metro Station")
+    assert "language=en" in uploads[-1] and "step=landmark" in uploads[-1]
+    send(page, "Near Kalikamba Temple")
+    expect(page.get_by_role("log")).to_contain_text("What time slot")
+    expect(button(page, "11 AM – 1 PM Full")).to_be_disabled()
+    expect(button(page, "9 AM – 11 AM Current booking")).to_be_enabled()
+    button(page, "4 PM – 6 PM").click()
+    expect(page.get_by_text("Simulation complete", exact=False)).to_be_visible()
     page.close()
 
 

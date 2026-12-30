@@ -1,13 +1,17 @@
 """One graph run per customer reply. The versioned Call is the durable state."""
+import asyncio
 import re
+from datetime import datetime, timedelta
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from .dialogue import DIGITS, GREETING, PROMPTS, detect_language, has_time, question_answer
-from .models import Call, Language, Turn, Visit
+from .models import Assignment, Call, Language, Turn, Visit
 from .understanding import FAQAnswer, Interpretation, interpret, invoke
 from .faq import retrieve
+from .details import CORRECTION, extract
+from .scheduling import IST, nearest_window, preferred_windows
 
 HANDOFF = {
     "unknown": ("Unanswered question", "I don't have that information. I've requested human review.",
@@ -28,12 +32,16 @@ HANDOFF = {
 
 class State(TypedDict, total=False):
     call: Call
+    reservation: Assignment | None
+    available: list[int]
+    unsupported: str
     visit: Visit
     text: str
     detected: Language | None
     intent: str
     parsed: Interpretation | None
     prefix: str
+    previous: dict[str, str]
 
 
 def command(text: str) -> str | None:
@@ -64,17 +72,99 @@ def command(text: str) -> str | None:
     return None
 
 
+UNCERTAIN = re.compile(
+    r"\b(?:not sure|no idea|don't know|do not know|dunno|pata nahi|malum nahi)\b"
+    r"|पता नहीं|मालूम नहीं|नहीं जानता", re.I)
+POWER_NOTE = re.compile(
+    r"\b(?:power (?:issue|problem|cut|outage)|electricity (?:issue|problem|outage)|"
+    r"no (?:power|electricity)|bijli (?:nahi|ki (?:problem|dikkat)))\b"
+    r"|बिजली (?:नहीं|की (?:समस्या|दिक्कत))|पावर कट", re.I)
+TOMORROW = re.compile(
+    r"(?:can|could|will|would)\s+(?:you|(?:the |a |your )?technician)\s+"
+    r"(?:please )?(?:come|visit|come over)(?: by)? tomorrow"
+    r"|(?:is (?:my|the) (?:visit|appointment|booking)(?: scheduled)? (?:for )?tomorrow)"
+    r"|(?:क्या )?(?:आप |टेक्नीशियन )?कल आ (?:सकते हैं|सकते हो|जाओगे)"
+    r"|(?:kya )?(?:aap )?kal aa sakte (?:ho|hain)", re.I)
+
+
+def tomorrow_question(text: str) -> str | None:
+    """Return the separate symptom, or an empty string for a standalone schedule question."""
+    match = TOMORROW.search(text.rstrip(" ?. !।"))
+    if not match or text[match.end():].strip(" ?. !।"):
+        return None
+    note = text[:match.start()].strip(" .,!;।")
+    if not note:
+        return ""
+    if POWER_NOTE.search(note) and "?" not in note and not has_time(note):
+        return note
+    return None
+
+
+TIME_ONLY = re.compile(
+    r"^(?:come |please |sometime |maybe |around |after |before |at |by |tomorrow |in the )*"
+    r"(?:morning|afternoon|evening|lunch|noon|\d{1,2}(?::\d\d)?\s*(?:[ap]\.?m|baje|बजे))"
+    r"(?:[, ]+(?:please|maybe|tomorrow))?[.! ]*$", re.I)
+
+
+def plausible_detail(field, value):
+    """Reject non-answers and obvious wrong-field replies, including model output."""
+    if UNCERTAIN.search(value.replace("’", "'")):
+        return False
+    if field == "time":
+        return has_time(value)
+    if TIME_ONLY.fullmatch(value) or not re.search(r"[^\W\d_]", value):
+        return False
+    if re.fullmatch(r"(?:hello|thanks?|thank you|hi|okay|anything|whatever|nothing|tomorrow|"
+                    r"good (?:morning|evening)|ठीक है|नमस्ते)[.! ]*", value, re.I):
+        return False
+    if field == "problem":
+        return not re.search(r"^(?:near|opposite|beside|next to)\s|\b(?:what time|time slot)\b"
+                             r"|के पास$|के सामने$", value, re.I)
+    return not re.search(r"\b(?:leaking|not cooling|broken|motor noise|not working)\b|खराब है", value, re.I)
+
+
+def acknowledgement(parsed, details, changed, hindi):
+    """Accept only a short acknowledgement of verified fields, never model booking prose."""
+    phrase = getattr(parsed, "acknowledgement", None)
+    if not phrase or len(phrase) > 150:
+        return ""
+    keys = re.findall(r"\[(problem|time|landmark)\]", phrase)
+    if not keys or sorted(keys) != sorted(changed):
+        return ""
+    frame = re.sub(r"\[(problem|time|landmark)\]", " ", phrase)
+    allowed = ("धन्यवाद मैंने आपका आपकी आपके यह और भी नोट कर लिया ली है समस्या समय लैंडमार्क दर्ज विवरण"
+               if hindi else "thanks thank you i i've have noted recorded got it your the and also as for "
+               "landmark problem issue preferred time preference that updated details down")
+    words = re.sub(r"[.,!।]", " ", frame.casefold().replace("’", "'")).split()
+    if not words or not set(words).issubset(allowed.split()):
+        return ""
+    return re.sub(r"\[(problem|time|landmark)\]", lambda m: details[m[1]], phrase)
+
+
 def build_agent(provider):
     async def understand(state: State):
         call = state["call"].model_copy(deep=True)
         text = state["text"]
         language, request = detect_language(text)
         intent = command(text)
+        # Only an explicit reply to the immediately preceding offer can accept it.
+        if call.suggested_hour is not None:
+            if re.fullmatch(r"(?:yes(?: please)?|that works|keep it|haan|हाँ|हां|ठीक है)[.!। ]*", text, re.I):
+                intent = "accept_offer"
+            elif re.fullmatch(r"(?:no(?: thanks)?|nahi|नहीं)[.!। ]*", text, re.I):
+                intent = "decline_offer"
+            if intent != "accept_offer":
+                call.suggested_hour = None
         parsed = None
         call.understanding = "rules"
         call.provider = None
         call.faq_source = None
-        if intent in {None, "cost"} and retrieve(text, language or call.language or "English"):
+        if not intent and call.language and tomorrow_question(text) is not None:
+            intent = "visit_question"
+        if intent == "cost" and await asyncio.to_thread(retrieve, text, language or call.language or "English", semantic=True):
+            intent = "question"
+            language = language or call.language or "English"
+        elif not intent and retrieve(text, language or call.language or "English"):
             intent = "question"
             language = language or call.language or "English"
         if not intent and request:
@@ -85,6 +175,14 @@ def build_agent(provider):
             intent = "question"
         elif not intent and text.casefold().strip(".!?") in {"ok", "maybe", "not sure", "pata nahi", "no", "नहीं पता"}:
             intent = "unclear"
+        elif not intent and call.step in {"problem", "landmark"} and UNCERTAIN.search(text.replace("’", "'")):
+            intent = "unclear"
+        elif (not intent and call.step in {"landmark", "time"} and POWER_NOTE.search(text)
+              and not re.search(r"[,;]|\b(?:near|opposite|beside)\b|के पास", text, re.I)
+              and not has_time(text) and not re.search(r"\b(?:no|not a|without) (?:power|electricity) (?:issue|problem|cut|outage)\b", text, re.I)):
+            intent = "power_note"
+        elif not intent and call.choice and TIME_ONLY.fullmatch(text) and has_time(text):
+            intent = "free_text"
         elif not intent and provider:
             parsed, call.provider = await interpret(provider, call, text)
             call.understanding = "model" if parsed else "fallback"
@@ -101,6 +199,8 @@ def build_agent(provider):
 
     def route(state: State):
         intent = state["intent"]
+        if intent == "visit_question":
+            return "visit_question"
         if intent in HANDOFF and intent != "unclear":
             return "handoff"
         if intent == "question":
@@ -109,7 +209,7 @@ def build_agent(provider):
             return "decision"
         if state["call"].step == "menu" or intent in {"cancel", "reschedule", "unavailable"}:
             return "calling"
-        if intent == "confirm":
+        if intent == "confirm" and not state.get("parsed"):
             return "decision"
         return "details"
 
@@ -132,25 +232,92 @@ def build_agent(provider):
     def details(state: State):
         call, parsed = state["call"], state["parsed"]
         before = call.details.copy()
-        if parsed:
-            for key in ("problem", "landmark", "time"):
-                value = getattr(parsed, key)
-                if value and (key != "time" or has_time(value) and has_time(state["text"])):
-                    call.details[key] = value
-        elif state["intent"] == "free_text":
-            if call.step != "time" or has_time(state["text"]):
-                call.details[call.step] = state["text"]
+        if state["intent"] == "accept_offer":
+            hour = call.suggested_hour
+            call.suggested_hour = None
+            call.details["time"] = f"{hour:02}:00"
+            return {"call": call, "previous": before}
+        if state["intent"] == "power_note":
+            note = state["text"].strip()
+            problem = call.details.get("problem", "")
+            if note.casefold() not in problem.casefold():
+                call.details["problem"] = "; ".join(filter(None, (problem, note)))
+            call.clarification_count = 0
+            return {"call": call, "previous": before, "prefix": PROMPTS[call.language]["power_note"]}
+        text = state["text"]
+        prefix = state.get("prefix", "")
+        unsupported = ""
+        if parsed or state["intent"] == "free_text":
+            fields = extract(text, parsed, call.step)
+            for key, value in fields.items():
+                if not plausible_detail(key, value):
+                    continue
+                if key == "time" and not preferred_windows(value):
+                    unsupported = value
+                    # An unsupported interval is not permission to book a wider slot.
+                    call.details.pop("time", None)
+                    prefix = PROMPTS[call.language]["clarify"]
+                    continue
+                if key == "problem" and key in before and not CORRECTION.match(text):
+                    if value.casefold() in before[key].casefold():
+                        continue
+                    value = before[key] + "; " + value
+                call.details[key] = value
+        return {"call": call, "prefix": prefix, "previous": before, "unsupported": unsupported}
+
+    def next_question(state: State):
+        call = state["call"]
+        before = state["previous"]
+        prefix = state.get("prefix", "")
         call.step = next((k for k in ("problem", "landmark", "time") if k not in call.details), "done")
+        slot = state.get("reservation")
+        if call.step == "time" and slot and state.get("unsupported"):
+            call.suggested_hour = nearest_window(state["unsupported"], state.get("available", []), slot.hour)
         if call.details != before:
             call.clarification_count = 0
+            changed = [k for k in call.details if call.details[k] != before.get(k)]
+            if changed and not prefix and call.step != "done":
+                hindi = call.language == "Hindi"
+                names = ({"problem": "समस्या", "landmark": "लैंडमार्क", "time": "समय"} if hindi else
+                         {"problem": "Problem", "landmark": "Landmark", "time": "Preferred time"})
+                summary = ", ".join(f"{names[k]} — {call.details[k]}" for k in changed)
+                prefix = acknowledgement(state.get("parsed"), call.details, changed, hindi)
+                if not prefix:
+                    prefix = ("नोट कर लिया। " if hindi else "Noted. ") + summary.rstrip(".।") + ("।" if hindi else ".")
         elif state["intent"] in {"free_text", "details", "unclear"}:
             return {"call": call, "intent": "unclear"}
-        return {"call": call}
+        return {"call": call, "prefix": prefix}
+
+    def visit_question(state: State):
+        call = state["call"]
+        slot = state.get("reservation")
+        hindi = call.language == "Hindi"
+        note = tomorrow_question(state["text"])
+        prefix = ""
+        if note and call.choice:
+            problem = call.details.get("problem", "")
+            if note.casefold() not in problem.casefold():
+                call.details["problem"] = "; ".join(filter(None, (problem, note)))
+            if call.step == "problem":
+                call.step = "landmark" if "landmark" not in call.details else "time"
+            call.clarification_count = 0
+            prefix = "बिजली की समस्या नोट कर ली है। " if hindi else "I've noted the power issue. "
+        if not slot or not slot.service_date:
+            return {"call": call, "intent": "unknown"}
+        tomorrow = datetime.now(IST).date() + timedelta(days=1)
+        window = f"{slot.hour:02}:00–{slot.hour+2:02}:00 IST"
+        if slot.service_date == tomorrow:
+            answer = (f"आपकी विज़िट कल {window} के लिए बुक है।" if hindi else
+                      f"Yes, your visit is already scheduled for tomorrow, {window}.")
+        else:
+            answer = (f"आपकी बुकिंग {slot.service_date}, {window} की है। कल का समय पक्का नहीं है।" if hindi else
+                      f"Your booking is for {slot.service_date}, {window}. Tomorrow isn't confirmed.")
+        return {"call": call, "prefix": prefix + answer}
 
     async def faq(state: State):
         call = state["call"]
         language = call.language or "English"
-        match = retrieve(state["text"], language)
+        match = await asyncio.to_thread(retrieve, state["text"], language, semantic=True)
         if match:
             call.faq_source, answer = match
             if provider:
@@ -188,7 +355,23 @@ def build_agent(provider):
     def respond(state: State):
         call = state["call"]
         answer = state.get("prefix", "")
-        if not call.handoff:
+        if call.suggested_hour is not None and not call.handoff:
+            hour = call.suggested_hour
+            current = hour == state["reservation"].hour
+            window = f"{hour:02}:00–{hour+2:02}:00 IST"
+            landmark = call.details["landmark"]
+            requested = state["unsupported"].strip(" .")
+            if call.language == "Hindi":
+                offer = f"क्या आप अपनी मौजूदा बुकिंग {window} रखना चाहेंगे?" if current else f"क्या {window} ठीक रहेगा?"
+                answer = f"लैंडमार्क नोट कर लिया है — {landmark}। आपके अनुरोध ({requested}) के लिए दो घंटे का स्लॉट नहीं है। {offer}"
+            else:
+                offer = (f"Would you like to keep your current booking, {window}?" if current
+                         else f"Would {window} work instead?")
+                intro = acknowledgement(state.get("parsed"), call.details, ["landmark"], False)
+                if not intro:
+                    intro = f"I've noted the landmark — {landmark}."
+                answer = f"{intro} We don't have a two-hour slot matching “{requested}”. {offer}"
+        elif not call.handoff:
             prompt = PROMPTS[call.language][call.step] if call.language else GREETING
             answer = (answer + " " + prompt).strip()
         call.version += 1
@@ -197,16 +380,19 @@ def build_agent(provider):
         return {"call": call}
 
     graph = StateGraph(State)
-    for node in (understand, calling, details, faq, decision, handoff, respond):
+    for node in (understand, calling, details, next_question, visit_question, faq, decision, handoff, respond):
         graph.add_node(node)
     graph.add_edge(START, "understand")
-    graph.add_conditional_edges("understand", route, ["calling", "details", "faq", "decision", "handoff"])
+    graph.add_conditional_edges("understand", route, ["calling", "details", "visit_question", "faq", "decision", "handoff"])
+    graph.add_conditional_edges("visit_question", lambda s: "handoff" if s["intent"] == "unknown" else "respond",
+                                ["handoff", "respond"])
     graph.add_conditional_edges("faq", lambda s: "handoff" if s["intent"] == "unknown" else "respond",
                                 ["handoff", "respond"])
     graph.add_conditional_edges("calling", lambda s: "details" if s["call"].choice and
                                 s["call"].step != "cancelled" and s["intent"] != "unclear" else "decision",
                                 ["details", "decision"])
-    graph.add_edge("details", "decision")
+    graph.add_edge("details", "next_question")
+    graph.add_edge("next_question", "decision")
     graph.add_conditional_edges("decision", lambda s: "handoff" if s["intent"] == "unclear" and
                                 s["call"].clarification_count >= 5 else "respond", ["handoff", "respond"])
     graph.add_edge("handoff", "respond")
