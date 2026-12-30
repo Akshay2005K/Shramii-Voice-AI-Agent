@@ -1,0 +1,39 @@
+name: shramii-ops
+services:
+  api:
+    build: {context: .., dockerfile: deploy/Dockerfile, target: api}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SHRAMII_ORIGINS: https://${SHRAMII_HOST:?set host without scheme}
+      SHRAMII_GATEWAY_TOKEN: ${SHRAMII_GATEWAY_TOKEN:?set private gateway token}
+      DATABASE_URL: ${DATABASE_URL:?set dedicated PostgreSQL URI}
+      MONGODB_URI: ${MONGODB_URI:?set dedicated MongoDB URI with database}
+      SHRAMII_ALLOW_GROQ: ${SHRAMII_ALLOW_GROQ:-0}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready', timeout=8)"]
+      timeout: 10s
+      interval: 30s
+      start_period: 60s
+      retries: 3
+  gateway:
+    build: {context: .., dockerfile: deploy/Dockerfile, target: gateway}
+    restart: unless-stopped
+    depends_on:
+      api: {condition: service_healthy}
+    environment:
+      SHRAMII_HOST: ${SHRAMII_HOST:?set host without scheme}
+      SHRAMII_GATEWAY_TOKEN: ${SHRAMII_GATEWAY_TOKEN:?set private gateway token}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy_data:/data
+      - type: bind
+        source: ${SHRAMII_OPERATOR_FILE:?set absolute operator file path}
+        target: /etc/shramii/operators
+        read_only: true
+        bind: {create_host_path: false}
+volumes:
+  caddy_data:

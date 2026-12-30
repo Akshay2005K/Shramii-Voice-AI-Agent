@@ -12,6 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .calls import call_routes
+from .access import OperatorAccess, deployment
+from .reviews import MemoryReviews
 from .speech import transcribe
 from .scheduling import Board
 from .data import CUSTOMERS, TECHNICIANS, VISITS, WAITING_CUSTOMERS
@@ -21,7 +23,7 @@ env_path = Path(__file__).with_name(".env")
 # Project keys supersede stale machine keys. An explicitly empty environment
 # variable keeps a provider disabled for offline tests.
 local_key = dotenv_values(env_path, interpolate=False).get("GROQ_API_KEY")
-if local_key is not None and os.environ.get("GROQ_API_KEY") != "":
+if local_key is not None and os.environ.get("GROQ_API_KEY") != "" and os.getenv("SHRAMII_ENV", "demo") == "demo":
     os.environ["GROQ_API_KEY"] = local_key
 del local_key
 load_dotenv(env_path)
@@ -40,7 +42,7 @@ def create_app(storage=None) -> FastAPI:
     visits_by_id = VISITS.copy()
     calls = {}
     blocked = set()
-    reviews = {}
+    reviews = MemoryReviews()
     board = Board.demo()
 
     @asynccontextmanager
@@ -78,8 +80,11 @@ def create_app(storage=None) -> FastAPI:
         finally:
             db.close()
 
-    app = FastAPI(title="Shramii · Repair visit simulator", version="0.6.0", lifespan=lifespan)
     origins = [s.strip() for s in os.getenv("SHRAMII_ORIGINS", DEFAULT_ORIGINS).split(",") if s.strip()]
+    secret = deployment(mode, origins)
+    app = FastAPI(title="Shramii Service Operations", version="0.7.0", lifespan=lifespan,
+                  openapi_url=None if secret else "/openapi.json")
+    app.add_middleware(OperatorAccess, secret=secret, origins=origins)
     app.add_middleware(
         CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
@@ -94,12 +99,22 @@ def create_app(storage=None) -> FastAPI:
 
     @app.exception_handler(Exception)
     async def server_error(request: Request, exc: Exception):
-        logger.exception("Unexpected failure on %s", request.url.path)
+        logger.error("Unexpected failure (%s)", type(exc).__name__)
         return JSONResponse(status_code=500, content={"detail": "The simulator encountered an error."})
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "storage": mode}
+
+    @app.get("/api/ready")
+    def ready():
+        if mode == "database":
+            try:
+                if db is None or db.readiness() >= 1000:
+                    return JSONResponse({"status": "degraded"}, 503)
+            except Exception:
+                return JSONResponse({"status": "unavailable"}, 503)
+        return {"status": "ready"}
 
     @app.get("/api/customers")
     def customers() -> list[Customer]:
@@ -122,7 +137,7 @@ def create_app(storage=None) -> FastAPI:
     @app.get("/api/escalations")
     def escalations() -> list[Escalation]:
         return db.rows("escalations") if db else [
-            Escalation(visit_id=key, reason=value) for key, value in reviews.items()
+            Escalation(visit_id=key, reason=value.reason) for key, value in reviews.open.items()
         ]
 
     @app.get("/api/waitlist")

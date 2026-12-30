@@ -126,7 +126,7 @@ class Board:
                 technician_id=tech, hour=hour, finalized=True, reason=call.decision))
             window = f"{hour:02}:00–{hour+2:02}:00 IST"
             call.turns[-1].text = (f"आपकी विज़िट {window} के लिए तय हो गई है।" if call.language == "Hindi"
-                                   else f"Your simulated visit is confirmed for {window}.")
+                                   else f"Your visit is confirmed for {window}.")
             if hour == old.hour:
                 return None
         if not self.waiting:

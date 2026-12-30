@@ -6,6 +6,7 @@ import {
 import { CallSimulator } from "@/components/CallSimulator"
 import { simulatorApi, subscribeRoster, type Roster } from "@/lib/api"
 import { Schedule } from "@/components/Schedule"
+import { ReviewHistory, ReviewQueue } from "@/components/ReviewQueue"
 import { Button } from "@/components/ui/button"
 import { queueView, timeRange, type Period, type Visit } from "@/lib/queue"
 import { cn } from "@/lib/utils"
@@ -51,6 +52,8 @@ function VisitDetails({ visit, roster }: { visit: Visit, roster: Roster }) {
         ))}
       </dl>
       <CallSimulator key={visit.id} visit={visit} roster={roster} />
+      <div className="mx-5 mb-4"><ReviewHistory key={visit.id} id={visit.id}
+        revision={roster.reviews.find(r => r.visit_id === visit.id)?.revision} /></div>
     </aside>
   )
 }
@@ -61,6 +64,7 @@ export function App() {
   const [selected, setSelected] = useState<string>()
   const [data, setData] = useState<Roster>()
   const [schedule, setSchedule] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
   const [error, setError] = useState("")
   const [attempt, setAttempt] = useState(0)
 
@@ -88,18 +92,24 @@ export function App() {
           <div className="rounded-xl bg-primary p-2 text-white"><AudioLines aria-hidden /></div>
           <span className="text-xl font-bold tracking-tight">Shramii</span>
           <span className="ml-2 hidden border-l border-slate-200 pl-5 text-sm text-slate-500 sm:block">Service operations</span>
-          <span className="ml-auto rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">Mock data</span>
+          <span className="ml-auto rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
+            {data.demo ? "Mock data" : data.operator}
+          </span>
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-7 sm:px-8 sm:py-10">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">{schedule ? "Technician schedule" : "Call queue"}</h1>
+            <h1 className="text-3xl font-bold tracking-tight">{reviewing ? "Review queue" : schedule ? "Technician schedule" : "Call queue"}</h1>
             <p className="mt-1.5 text-sm text-slate-600">{active.size} reserved visits · {data.waiting.length} waiting · {data.reviews.length} for review</p>
           </div>
-          <div className="flex items-center gap-2 text-sm font-medium">
+          <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
             <CalendarDays size={17} className="text-primary" aria-hidden /> {day ?? tomorrow()} · IST
-            <Button variant="ghost" className="border border-slate-200 bg-white" onClick={() => setSchedule(s => !s)}>
+            <Button variant={reviewing ? "default" : "ghost"} aria-pressed={reviewing}
+              onClick={() => { setReviewing(!reviewing); setSchedule(false) }}>
+              {reviewing ? "Call queue" : "Reviews (" + data.reviews.length + ")"}
+            </Button>
+            <Button variant="ghost" className="border border-slate-200 bg-white" onClick={() => { setReviewing(false); setSchedule(s => !s) }}>
               {schedule ? "Call queue" : "View schedule"}
             </Button>
           </div>
@@ -108,7 +118,9 @@ export function App() {
           Showing last saved schedule. {error}{" "}
           <button className="underline" onClick={() => setAttempt(x => x + 1)}>Retry connection</button>
         </p>}
-        {schedule ? <Schedule data={data} select={id => {
+        {reviewing ? <ReviewQueue data={data} refresh={() => setAttempt(x => x + 1)} select={id => {
+          setSelected(id); setQuery(""); setPeriod("All"); setReviewing(false)
+        }} /> : schedule ? <Schedule data={data} select={id => {
           setSelected(id); setQuery(""); setPeriod("All"); setSchedule(false)
         }} /> : <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
           <section className="panel overflow-hidden" aria-label="Repair visits">

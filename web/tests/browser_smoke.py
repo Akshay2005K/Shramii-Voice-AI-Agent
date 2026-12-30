@@ -79,8 +79,28 @@ def check_voice(browser):
     expect(page.get_by_role("log")).to_contain_text("What time slot")
     expect(button(page, "11 AM – 1 PM Full")).to_be_disabled()
     expect(button(page, "9 AM – 11 AM Current booking")).to_be_enabled()
-    button(page, "4 PM – 6 PM").click()
+    # The dashboard scenario filled the last 4 PM vacancy. Restarting a call
+    # preserves its reservation, so the next customer must use a different slot.
+    expect(button(page, "4 PM – 6 PM Full")).to_be_disabled()
+    button(page, "2 PM – 4 PM").click()
     expect(page.get_by_text("Simulation complete", exact=False)).to_be_visible()
+    page.close()
+
+
+def check_reviews(browser):
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.goto(URL)
+    page.get_by_role("button", name="Sanjay Prasad", exact=False).click()
+    button(page, "Simulate call").click()
+    send(page, "human")
+    expect(page.get_by_role("log")).to_contain_text("human review")
+    button(page, "Close simulation").click()
+    button(page, "Reviews (1)").click()
+    button(page, "Claim case").click()
+    expect(button(page, "Resolve case")).to_be_disabled()
+    page.get_by_label("Resolution note").fill("Operator reviewed the customer question.")
+    button(page, "Resolve case").click()
+    expect(page.get_by_text("No open cases.")).to_be_visible()
     page.close()
 
 
@@ -122,5 +142,6 @@ if __name__ == "__main__":
         try:
             check_dashboard(chromium)
             check_voice(chromium)
+            check_reviews(chromium)
         finally:
             chromium.close()

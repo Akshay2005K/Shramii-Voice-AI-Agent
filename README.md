@@ -1,6 +1,10 @@
 # Shramii · Voice AI Agent
 
-An Agentic AI confirming next-day appliance repairs. The simulator uses fictional customers only. It must never place real calls.
+Shramii helps dispatch staff confirm next-day appliance repairs, allocate technician slots and handle exceptions. The local simulator uses fictional customers. Neither mode places phone calls.
+
+Open **Reviews** to claim an urgent case, inspect the transcript and record a resolution. A resolution closes the task while preserving the customer's booking and opt-out. Each visit has a review history.
+
+For the separate, single-organisation operator pilot, see [Operations and staging](docs/operations.md). Keep the default demo on localhost and use fictional data until staging checks are complete.
 
 ## Run the call queue
 

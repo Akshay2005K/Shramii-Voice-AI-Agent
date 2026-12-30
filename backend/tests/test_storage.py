@@ -40,6 +40,16 @@ def test_database_roundtrip(monkeypatch):
         assert client.get("/api/calls/SR-1001").json() == saved
         assert client.get("/api/visits").json()[0]["language"] == "Hindi"
         assert client.get("/api/escalations").json() == [dict(**visit, reason="Human requested")]
+        review = client.get("/api/reviews").json()["reviews"][0]
+        claim = dict(**visit, revision=review["revision"], action="claimed")
+        client.post("/api/reviews", json=claim).raise_for_status()
+        assert client.post("/api/reviews", json=claim).status_code == 409
+        review = client.get("/api/reviews").json()["reviews"][0]
+        assert review["owner_id"] == "demo-operator"
+        client.post("/api/reviews", json=dict(**visit, revision=review["revision"], action="resolved",
+                                             note="Customer question handled")).raise_for_status()
+        assert not client.get("/api/escalations").json()
+        assert client.get("/api/reviews/SR-1001").json()[0]["note"] == "Customer question handled"
         assert client.post("/api/calls/respond", json=dict(**visit, version=2, text="2")).status_code == 409
         db = Storage()
         try:

@@ -68,14 +68,15 @@ export function CallSimulator({ visit, roster }: { visit: Visit, roster: Roster 
         input.current?.focus()
       }}>
         <MessageCircle size={17} aria-hidden />
-        {complete ? "Review simulation" : session ? "Resume simulation" : "Simulate call"}
+        {roster.demo ? (complete ? "Review simulation" : session ? "Resume simulation" : "Simulate call")
+          : (complete ? "View transcript" : session ? "Resume visit" : "Open visit")}
       </Button>
 
       <dialog ref={dialog} aria-labelledby="call-title" className="call-dialog" onClose={() => setOpen(false)}>
         <div className="flex max-h-[90dvh] flex-col">
           <header className="flex items-center justify-between bg-[#23204d] px-5 py-4 text-white">
             <div>
-              <p className="text-xs text-indigo-200">Call simulation · {visit.id}</p>
+              <p className="text-xs text-indigo-200">{roster.demo ? "Call simulation" : "Operator workspace"} · {visit.id}</p>
               <h2 id="call-title" className="text-lg font-semibold">{visit.customer}</h2>
             </div>
             <Button variant="ghost" className="text-white" aria-label="Close simulation" onClick={() => dialog.current?.close()}>
@@ -127,7 +128,7 @@ export function CallSimulator({ visit, roster }: { visit: Visit, roster: Roster 
             <Button className="m-4" disabled={pending} onClick={() => submit("start")}>Start a new call</Button>
           ) : complete ? (
             <p className="border-t border-slate-200 p-5 text-center text-sm text-slate-600">
-              Simulation complete · No real booking was changed.
+              {roster.demo ? "Simulation complete · No real booking was changed." : "Conversation saved. No phone call was placed."}
             </p>
           ) : (
             <form className="space-y-3 border-t border-slate-200 p-4" onSubmit={e => {
