@@ -59,7 +59,7 @@ Each customer reply runs the LangGraph graph once. The saved call is the state b
 
 1. **Calling agent** (`calling`) handles 1 to confirm, 2 to cancel and 3 to reschedule. Every reply is saved, including no answer and a wrong key.
 2. **Detail agent** (`details`) collects the problem, landmark and time in any order, as structured JSON. It asks only for what is missing.
-3. **Decision agent** (`decision`) runs when the details are complete or the visit is cancelled. It assigns a technician and slot, offers a freed slot to the first waiting customer, and gives a one-line reason. If no slot fits, it routes to a human.
+3. **Decision agent** (`decision`) runs when the details are complete or the visit is cancelled. It assigns a technician and slot, offers a freed slot to the first waiting customer, and gives a one-line reason. If the requested slot is full, it offers the free ones, and it routes to a human if none of them suit.
 
 Other nodes understand the reply, answer FAQ questions, ask for clarification and hand off to a human.
 
@@ -73,6 +73,10 @@ A human reviewer opens **Reviews** and presses **Review case**, which assigns th
 ### Scheduling rules
 
 There are three technicians and four two-hour windows, starting at 09:00, 11:00, 14:00 and 16:00 IST. The ten starting reservations are provisional until the customer completes the call. A reschedule must move to a different start time. An exact time must match a window start, and a range must contain a whole window. For other times the agent offers the nearest open window and waits for a yes.
+
+If the requested slot is full, the agent reads out tomorrow's free slots as a numbered list. The customer presses a number or names a time. If none suit, or tomorrow has none left, it offers the day after tomorrow in the same way. If nothing suits then either, the original booking stays and the case goes to a human as **No suitable slot**. So does a fifth request for a list. Asking for "the day after tomorrow, 9 AM" also works. Text and Call behave the same.
+
+When a visit moves to the next day, its slot for tomorrow goes to the waiting list. The **Schedule** page has a button for each day.
 
 The decision agent makes a plan without changing anything. Saving applies it only if the slot and waiting list are still the same. If another call got there first, the graph decides again on fresh data.
 
@@ -131,12 +135,12 @@ Try these in the simulator. Restart `npm.cmd run dev` for a fresh board. The vis
 | 2. No answer | **No answer** | Human follow-up |
 | 3. Change of plan | 1, Actually, I will not be home | Switches to rescheduling |
 | 4. Vague time | 3, Motor noise, Metro gate, Come sometime after lunch, maybe | Asks for a specific slot |
-| 5. Full slot | 3, Motor noise, Metro gate, 11 AM | Keeps 9 AM, lists open slots, human review |
+| 5. Full slot | 3, Motor noise, Metro gate, 11 AM | Keeps 9 AM and offers 2 PM, 4 PM or the next day |
 | 6. Burning smell | There is a burning smell from the appliance | Urgent human review |
 | 7. Unknown cost | How much will the repair cost? | Quotes no price, human review |
 | 8. Opt-out | Do not call me again | Blocks further calls |
 
-For a successful move, use the case 5 replies with **4 PM**. Divya is confirmed for 16:00 and Neha Jain is offered the free 9 AM slot.
+To reach a human in case 5, turn down both lists: 3, then 5. For a successful move, use the case 5 replies with **4 PM** instead. Divya is confirmed for 16:00 and Neha Jain is offered the free 9 AM slot.
 
 Run the checks from the repository root:
 
@@ -154,7 +158,7 @@ python -m backend.trace_demo            # local rehearsal, no keys, nothing uplo
 python -m backend.trace_demo --upload   # needs the Groq and LangSmith keys
 ```
 
-The upload makes one booking that succeeds at 4 PM and one that fails because 11 AM is full, both with Groq interpreting the details. It prints a private link for each. The app treats a full slot as a normal handoff. The script raises `BookingFailed` so the run shows as failed in LangSmith. Check both traces, then make them public in LangSmith to share them.
+The upload makes one booking that succeeds at 4 PM and one that fails because 11 AM is full and the customer turns down every other slot, both with Groq interpreting the details. It prints a private link for each. The app treats this as a normal handoff. The script raises `BookingFailed` so the run shows as failed in LangSmith. Check both traces, then make them public in LangSmith to share them.
 
 `python -m backend.trace_demo --groq` runs one live booking through the full API instead.
 
@@ -172,7 +176,7 @@ The **Call** button makes Shramii ring the customer and hold the same conversati
    | Setting | Where to find it |
    | --- | --- |
    | `GROQ_API_KEY` | Groq console. It turns speech into text. |
-   | `PHONE_ALLOWED_CALLER` | Your own phone number. A trial account can only ring numbers listed under Settings > Whitelist Numbers in Exotel. |
+   | `PHONE_ALLOWED_CALLER` | Your own phone number. An Exotel trial account may only ring numbers it has verified. |
    | `EXOTEL_API_KEY`, `EXOTEL_API_TOKEN`, `EXOTEL_SID` | Exotel, Settings > API Settings |
    | `EXOTEL_NUMBER` | Your Exotel number |
    | `EXOTEL_FLOW_ID` | The ID of the flow from step 4, under App Bazaar > My Apps |
@@ -215,7 +219,7 @@ A reply with an old `version` returns 409, so two open tabs cannot overwrite eac
 
 ## Limits
 
-- It handles one day of visits, with one API worker.
+- It calls about one day of visits. Customers can move to the day after, but no further. It runs one API worker.
 - No customer is contacted. The optional phone line only calls, and only answers, one allowed number. An offered waiting-list slot is provisional until that customer confirms.
 - Closing the browser mid-call does not flag the visit. Use **No answer** to record that the customer dropped off.
 - The default mode has no sign-in, so keep it on localhost. [Operations and staging](docs/operations.md) covers the separate staff deployment with sign-in.

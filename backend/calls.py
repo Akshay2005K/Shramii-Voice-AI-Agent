@@ -57,7 +57,8 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
                     if prior and prior.reason in BOOKING_REVIEWS:
                         escalations.record(visit.id, prior.reason, "booking_updated")
                     if visit.id in board.slots:
-                        visits[visit.id] = visit.model_copy(update={"hour": board.slots[visit.id].hour})
+                        visits[visit.id] = visit.model_copy(update={
+                            "hour": board.slots[visit.id].hour, "service_date": board.slots[visit.id].service_date})
             reason = call.handoff
             if reason == "Opt-out":
                 blocked.add(visit.customer_id)

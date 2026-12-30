@@ -28,7 +28,7 @@ def respond(client, visit_id, *answers):
 
 def slots(client):
     rows = client.get("/api/schedule").json()
-    assert len({(r["hour"], r["technician_id"]) for r in rows}) == len(rows)
+    assert len({(r["service_date"], r["hour"], r["technician_id"]) for r in rows}) == len(rows)
     return {r["visit_id"]: r for r in rows}
 
 
@@ -49,8 +49,9 @@ def test_move_and_fill(client):
 def test_full_slot_and_confirmation(client):
     original = slots(client)
     call = respond(client, "SR-1003", "3", "Noise", "Metro", "11 AM")
-    assert call["handoff"] == "Requested slot full" and slots(client) == original
-    assert client.get("/api/escalations").json()[0]["reason"] == call["handoff"]
+    assert call["step"] == "time" and call["offer_hours"] == [14, 16] and not call["handoff"]
+    assert "press 1 for 14:00–16:00, 2 for 16:00–18:00, or 3 for the next day" in call["turns"][-1]["text"]
+    assert slots(client) == original and not client.get("/api/escalations").json()
     respond(client, "SR-1002", "1", "Noise", "Metro", "9 AM")
     assert slots(client)["SR-1002"]["finalized"]
 
@@ -65,7 +66,7 @@ def test_priority_and_exhaustion(client):
 
 def test_resolved_booking_clears_only_stale_review(client):
     respond(client, "SR-1002", "There is a burning smell")
-    failed = respond(client, "SR-1003", "3", "Noise", "Metro", "11 AM")
+    failed = respond(client, "SR-1003", "3", "Noise", "Metro", "11 AM", "None of these", "None of these")
     client.post("/api/calls/start", json={"visit_id": "SR-1003", "restart_version": failed["version"]})
     assert len(client.get("/api/escalations").json()) == 2
     respond(client, "SR-1003", "1", "Noise", "Metro", "9 AM")
@@ -120,7 +121,10 @@ def test_graph_decides_without_changing_the_board():
     assert plan.after.hour == 16 and plan.promoted.id == "SR-2001"
     assert plan.decision == "Moved to preferred time. Slot offered to SR-2001"
     assert board.slots == before and len(board.waiting) == 4
-    assert decide(board, "SR-1003", "3", "Noise", "Metro", "11 AM").handoff == "Requested slot full"
+    offer = decide(board, "SR-1003", "3", "Noise", "Metro", "11 AM")
+    assert offer.offer_hours == [14, 16] and not offer.after and not offer.handoff
+    board.commit(offer)
+    assert board.slots == before
 
 
 def test_stale_plans_are_rejected():

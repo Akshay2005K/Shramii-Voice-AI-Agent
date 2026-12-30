@@ -23,6 +23,7 @@ class Visit(BaseModel):
     language: Language | None
     appliance: str
     hour: int = Field(ge=0, le=22)
+    service_date: date | None = None
 
 
 class Technician(BaseModel):
@@ -49,6 +50,8 @@ class Plan(BaseModel):
     decision: str | None = None
     handoff: str | None = None
     reply: str | None = None
+    offer_hours: list[int] = Field(default_factory=list)
+    offer_date: date | None = None
 
 
 class Escalation(BaseModel):
@@ -96,6 +99,10 @@ class Call(BaseModel):
     handoff: str | None = None
     clarification_count: int = 0
     suggested_hour: Literal[9, 11, 14, 16] | None = None
+    # The free slots last read out, and the day under discussion. No day means the booked one.
+    offer_hours: list[Literal[9, 11, 14, 16]] = Field(default_factory=list)
+    offer_date: date | None = None
+    offers: int = 0
     understanding: Literal["rules", "model", "fallback"] = "rules"
     provider: str | None = None  # Preserve historical snapshot labels.
     decision: str | None = None

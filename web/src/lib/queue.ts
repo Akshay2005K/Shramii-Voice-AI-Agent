@@ -1,4 +1,4 @@
-import type { Language, Roster } from "./api.ts"
+import type { Language, Roster, Slot } from "./api.ts"
 
 export type Period = "All" | "Morning" | "Afternoon"
 
@@ -32,6 +32,26 @@ export function timeOptions({ slots, technicians }: Pick<Roster, "slots" | "tech
     const full = !booked && technicians.every(t => occupied.some(s => s.technician_id === t.id))
     return { hour, booked, full, disabled: full || (booked && move) }
   })
+}
+
+// The board covers tomorrow and the day after it.
+export function boardDays(slots: Pick<Slot, "service_date">[]) {
+  const first = slots.map(s => s.service_date).sort()[0]
+  if (!first) return []
+  const next = new Date(first + "T00:00:00Z")
+  next.setUTCDate(next.getUTCDate() + 1)
+  return [first, next.toISOString().slice(0, 10)]
+}
+
+/** The visit's day, only if it was moved past tomorrow. */
+export function movedDay(slots: Slot[], id: string) {
+  const day = slots.find(s => s.visit_id === id)?.service_date
+  return day && day !== boardDays(slots)[0] ? dayLabel(day) : ""
+}
+
+export function dayLabel(day: string, language: Language | null = "English") {
+  return new Date(day + "T00:00:00Z").toLocaleDateString(language === "Hindi" ? "hi-IN" : "en-IN",
+    { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" })
 }
 
 export const timeLabel = (h: number) => (h % 12 || 12) + (h < 12 ? " AM" : " PM")

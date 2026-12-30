@@ -7,7 +7,7 @@ import { Transcript } from "./Transcript"
 import { VoiceControls } from "./VoiceControls"
 import { cn } from "@/lib/utils"
 import type { Roster } from "@/lib/api"
-import { timeLabel, timeOptions, timeRange, type Visit } from "@/lib/queue"
+import { dayLabel, timeLabel, timeOptions, timeRange, type Visit } from "@/lib/queue"
 
 const options = {
   English: ["Confirm", "Cancel", "Reschedule"],
@@ -42,6 +42,7 @@ export function CallSimulator({ visit, roster }: { visit: Visit, roster: Roster 
   const session = call.version > 0
   const latest = call.turns.at(-1)!
   const hindi = call.language === "Hindi"
+  const offered = call.step === "time" ? call.offer_hours : []
   const windows = call.step === "time" ? timeOptions(roster, visit.id, call.choice === "reschedule") : []
 
   async function send(text: string) {
@@ -139,7 +140,23 @@ export function CallSimulator({ visit, roster }: { visit: Visit, roster: Roster 
               e.preventDefault()
               if (draft.trim()) send(draft)
             }}>
-              {windows.length > 0 && (
+              {offered.length > 0 ? (
+                <fieldset lang={hindi ? "hi" : "en"} disabled={pending}>
+                  <legend className="mb-2 text-xs font-medium text-slate-600">
+                    {hindi ? "खाली स्लॉट" : "Free slots"} · {dayLabel(call.offer_date!, call.language)} (IST)
+                  </legend>
+                  <div className="grid grid-cols-2 gap-2">
+                    {offered.map((hour, i) => (
+                      <Button key={hour} type="button" variant="ghost" className="border border-indigo-200 px-1 text-xs text-indigo-800"
+                        onClick={() => send(String(i + 1))}>{i + 1} · {timeRange(hour)}</Button>
+                    ))}
+                    <Button type="button" variant="ghost" className="border border-slate-200 px-1 text-xs"
+                      onClick={() => send(String(offered.length + 1))}>
+                      {offered.length + 1} · {hindi ? "इनमें से कोई नहीं" : "None of these"}
+                    </Button>
+                  </div>
+                </fieldset>
+              ) : windows.length > 0 && (
                 <fieldset lang={hindi ? "hi" : "en"} disabled={pending}>
                   <legend className="mb-2 text-xs font-medium text-slate-600">
                     {hindi ? "दो घंटे का स्लॉट चुनें (IST)" : "Choose a two-hour slot (IST)"}

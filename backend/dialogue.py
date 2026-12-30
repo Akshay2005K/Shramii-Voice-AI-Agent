@@ -2,9 +2,11 @@
 
 import re
 import unicodedata
+from datetime import date, datetime, timedelta, timezone
 
 from .models import Call, Language, Turn, Visit
 
+IST = timezone(timedelta(hours=5, minutes=30))
 GREETING = "Hello! Would you prefer English or Hindi?\nनमस्ते! आप हिंदी में बात करना चाहेंगे या अंग्रेज़ी में?"
 PROMPTS = {
     "English": {
@@ -57,6 +59,44 @@ NAMES = {
     **dict.fromkeys(("english", "inglish", "angrezi", "अंग्रेजी", "अंग्रेज़ी", "इंग्लिश"), "English"),
 }
 DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+HINDI_DAYS = "सोमवार मंगलवार बुधवार गुरुवार शुक्रवार शनिवार रविवार".split()
+HINDI_MONTHS = "जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर".split()
+
+# Visits are booked for tomorrow, so "the next day" is the day after tomorrow.
+AFTER_TOMORROW = r"\bday after(?: tomorrow)?\b|\bparson?\b|परसों"
+NAMED_NEXT_DAY = re.compile(AFTER_TOMORROW, re.I)
+NEXT_DAY = re.compile(
+    AFTER_TOMORROW + r"|\b(?:next|following|another|other|different) day\b"
+    r"|\b(?:agl[ea]|d(?:oo|u)sr[ea]|kisi (?:aur|dusre)) din\b|(?:अगले|अगला|दूसरे|दूसरा|किसी और) दिन", re.I)
+NAMED_TOMORROW = re.compile(r"(?<!day after )\btomorrow\b|\bkal\b|(?<![\u0900-\u097f])कल(?![\u0900-\u097f])", re.I)
+CLOCK = re.compile(r"\d|\bbaje\b|बजे|\bnoon\b|o['’]clock", re.I)
+ONLY_NO = re.compile(r"(?:no|nope|nah|nahin?|(?:जी )?नहीं)(?:[, ]+(?:thanks|thank you|sorry|ji|धन्यवाद|जी))?", re.I)
+NOT_SUITED = re.compile(
+    r"\b(?:none|neither)\b|\bsomething else\b|\bnot (?:good|suitable|possible|convenient|ok(?:ay)?)\b"
+    r"|\b(?:don't|doesn't|do not|does not|won't|will not|can't|cannot) (?:suit|work|make)\b"
+    r"|\b(?:koi|dono|theek|thik)(?: bhi)? nahin?\b|(?:कोई|दोनों|ठीक)(?: भी)? नहीं", re.I)
+
+
+def refuses(text: str) -> bool:
+    """Whether a reply turns down the offered slots. A reply that names a time does not."""
+    value = text.replace("’", "'").translate(DIGITS).strip(" .,!।")
+    return not CLOCK.search(value) and bool(ONLY_NO.fullmatch(value) or NOT_SUITED.search(value))
+
+
+def day_name(day: date, language: Language | None) -> str:
+    if language == "Hindi":
+        return f"{HINDI_DAYS[day.weekday()]} {day.day} {HINDI_MONTHS[day.month - 1]}"
+    return f"{day:%A} {day.day} {day:%B}"
+
+
+def menu(language: Language, day: date | None) -> str:
+    """The opening choices. A visit that was moved to a later day is named by its date."""
+    text = PROMPTS[language]["menu"]
+    if not day or day <= datetime.now(IST).date() + timedelta(days=1):
+        return text
+    if language == "Hindi":
+        return text.replace("कल की विज़िट", day_name(day, language) + " की विज़िट")
+    return text.replace("tomorrow’s visit", "your visit on " + day_name(day, language))
 
 
 def detect_language(text: str) -> tuple[Language | None, bool]:
@@ -117,7 +157,7 @@ def has_time(text: str) -> bool:
 
 def opening(visit: Visit, version: int = 0) -> Call:
     language = visit.language
-    text = PROMPTS[language]["menu"] if language else GREETING
+    text = menu(language, visit.service_date) if language else GREETING
     return Call(
         visit_id=visit.id, version=version, language=language,
         source="Booking" if language else "Awaiting choice",

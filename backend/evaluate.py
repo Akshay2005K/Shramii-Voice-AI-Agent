@@ -18,7 +18,7 @@ CASES = [
     (["[no answer]"], {"handoff": "No answer"}),
     (["1", "Actually, I will not be home"], {"choice": "reschedule", "step": "problem"}),
     ([*DETAILS, "Come sometime after lunch, maybe"], {"step": "time", "clarification_count": 1}),
-    ([*DETAILS, "11 AM"], {"handoff": "Requested slot full"}),
+    ([*DETAILS, "11 AM"], {"step": "time", "offer_hours": [14, 16]}),
     (["There is a burning smell from the appliance"], {"handoff": "Urgent appliance issue"}),
     (["How much will the repair cost?"], {"handoff": "Unknown repair price"}),
     (["Do not call me again"], {"handoff": "Opt-out"}),

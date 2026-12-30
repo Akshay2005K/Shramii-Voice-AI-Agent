@@ -82,11 +82,11 @@ def test_database_roundtrip(monkeypatch):
         assert client.post("/api/calls/start", json={"visit_id": "SR-1001", "restart_version": 7}).status_code == 409
         visit["visit_id"] = "SR-1003"
         client.post("/api/calls/start", json=visit).raise_for_status()
-        for version, value in enumerate(["3", "Noise", "Metro", "11 AM"], 1):
+        for version, value in enumerate(["3", "Noise", "Metro", "11 AM", "none of these", "none of these"], 1):
             call = reply(version, value)
-        assert call["handoff"] == "Requested slot full"
-        client.post("/api/calls/start", json=dict(**visit, restart_version=5)).raise_for_status()
-        for version, value in enumerate(["1", "Noise", "Metro", "9 AM"], 6):
+        assert call["handoff"] == "No suitable slot"
+        client.post("/api/calls/start", json=dict(**visit, restart_version=7)).raise_for_status()
+        for version, value in enumerate(["1", "Noise", "Metro", "9 AM"], 8):
             call = reply(version, value)
         assert call["decision"] == "Confirmed original slot"
         assert all(r["visit_id"] != "SR-1003" for r in client.get("/api/escalations").json())
@@ -109,7 +109,41 @@ def test_database_roundtrip(monkeypatch):
         with db.engine.connect() as conn:
             assert len(conn.exec_driver_sql(query.read_text()).all()) == 10
             assert conn.scalar(text("SELECT count(*) FROM call_responses")) > 4
-        assert db.snapshots()["SR-1003"].version == 10
-        assert db.events.find_one({"_id": "SR-1003:5"})["decision"] == "Requested slot full"
+        assert db.snapshots()["SR-1003"].version == 12
+        assert db.events.find_one({"_id": "SR-1003:5"})["decision"].startswith("Requested slot full. Offered ")
+        assert db.events.find_one({"_id": "SR-1003:7"})["decision"] == "No suitable slot"
+    finally:
+        db.close()
+
+    # Move three customers to one window on the next day. The fourth finds it full there.
+    with TestClient(create_app("database")) as client:
+        first = min(s["service_date"] for s in client.get("/api/schedule").json())
+        ids = [s["visit_id"] for s in client.get("/api/schedule").json() if s["visit_id"] in {
+            "SR-1004", "SR-1005", "SR-1007", "SR-1008"}]
+        for visit["visit_id"] in ids:
+            client.post("/api/calls/start", json=visit).raise_for_status()
+            reply(1, "English")
+            version = client.get(f"/api/calls/{visit['visit_id']}").json()["version"]
+            for value in ["3", "Noise", "Metro", "day after tomorrow 9 AM"]:
+                call = reply(version, value)
+                version = call["version"]
+        assert call["step"] == "time" and call["offer_hours"] == [11, 14, 16]
+        moved = {s["visit_id"]: s for s in client.get("/api/schedule").json() if s["service_date"] != first}
+        assert set(moved) == set(ids[:3]) and {s["hour"] for s in moved.values()} == {9}
+        assert len({s["technician_id"] for s in moved.values()}) == 3
+
+    db = Storage()
+    try:
+        before = {r["visit_id"]: r for r in db.rows("schedule")}
+        # Keep the page's dates moving when the board holds both days.
+        with db.engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE visits SET service_date = service_date - 7")
+        db.initialize()
+        assert {r["visit_id"]: r for r in db.rows("schedule")} == before
+        with db.engine.begin() as conn:  # One day late: the days overlap while they move.
+            for day in sorted({r["service_date"] for r in before.values()}):
+                conn.execute(text("UPDATE visits SET service_date = service_date - 1 WHERE service_date = :day"), {"day": day})
+        db.initialize()
+        assert {r["visit_id"]: r for r in db.rows("schedule")} == before
     finally:
         db.close()

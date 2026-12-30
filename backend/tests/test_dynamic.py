@@ -39,11 +39,12 @@ def test_offer_requires_confirmation(client):
 
 def test_decline_or_interruption_expires_offer(client):
     assert offer(client, "3")["suggested_hour"] == 16
-    assert reply(client, "No thanks")["suggested_hour"] is None
-    assert reply(client, "Yes")["step"] == "time"
-    assert reply(client, "1 PM")["suggested_hour"] == 16
     assert reply(client, "How can I pay?")["suggested_hour"] is None
     assert reply(client, "Yes")["step"] == "time"
+    assert reply(client, "1 PM")["suggested_hour"] == 16
+    declined = reply(client, "No thanks")
+    assert declined["suggested_hour"] is None and declined["offer_hours"] == [16]
+    assert reply(client, "1 PM")["suggested_hour"] is None  # The list stays open instead.
     assert reply(client, "4 PM")["step"] == "done"
 
 
@@ -51,7 +52,8 @@ def test_offer_rechecks_live_capacity(client):
     for visit in ("SR-1003", "SR-1006"):
         assert offer(client, "3", visit)["suggested_hour"] == 14
     assert not reply(client, "Yes", "SR-1003")["handoff"]
-    assert reply(client, "Yes", "SR-1006")["handoff"] == "Requested slot full"
+    late = reply(client, "Yes", "SR-1006")
+    assert late["step"] == "time" and 14 not in late["offer_hours"] and late["offer_hours"]
 
 
 def test_closest_slot():

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { queueView, timeOptions, timeRange, type Visit } from "../src/lib/queue.ts"
+import { boardDays, dayLabel, movedDay, queueView, timeOptions, timeRange, type Visit } from "../src/lib/queue.ts"
 
 test("slots respect capacity, date and the current booking", () => {
   const roster = {
@@ -16,6 +16,18 @@ test("slots respect capacity, date and the current booking", () => {
   assert.deepEqual(timeOptions(roster, "missing", false), [])
   roster.technicians.push({ id: "T2", name: "B" })
   assert.deepEqual(enabled(true), [11, 14, 16])
+})
+
+test("the board covers tomorrow and the next day, across a new year", () => {
+  const slot = (visit_id: string, service_date: string) =>
+    ({ visit_id, service_date, technician_id: "T1", hour: 9, finalized: false, reason: "" })
+  const slots = [slot("moved", "2027-01-01"), slot("kept", "2026-12-31")]
+  assert.deepEqual(boardDays(slots), ["2026-12-31", "2027-01-01"])
+  assert.deepEqual(boardDays([]), [])
+  assert.equal(movedDay(slots, "kept"), "")
+  assert.equal(movedDay(slots, "missing"), "")
+  assert.equal(movedDay(slots, "moved"), dayLabel("2027-01-01"))
+  assert.match(dayLabel("2027-01-01"), /Fri.*1 Jan/)
 })
 
 const visits: Visit[] = [

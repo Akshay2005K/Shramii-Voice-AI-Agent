@@ -5,6 +5,7 @@ import base64
 import json
 import math
 from contextlib import suppress
+from datetime import date
 from random import Random
 
 import httpx
@@ -234,7 +235,6 @@ def test_groq_confidence_is_read():
 @pytest.mark.parametrize("words, saved, result", [
     ("4 p.m. to 6 p.m.", "4 PM to 6 PM", "Your visit is confirmed for 4 PM to 6 PM."),
     ("4 p.m.", "4 PM", "Your visit is confirmed for 4 PM to 6 PM."),
-    ("9 a.m.", "9 AM", "I couldn't confirm that time."),
 ])
 def test_times_as_whisper_writes_them(words, saved, result):
     """On a live call "4 p.m. to 6 p.m." was heard correctly, but the app kept asking for a time."""
@@ -242,6 +242,27 @@ def test_times_as_whisper_writes_them(words, saved, result):
                             visit="SR-1009")
     assert call["details"]["time"] == saved and call["step"] == "done"
     assert said[-1].startswith(result)
+
+
+@pytest.mark.parametrize("replies, words, booked", [
+    (["3", "2"], [], "11 AM to 1 PM"),                       # Keys: the next day, then its second slot.
+    (["speak", "speak", "1"], ["None of these.", "2 p.m."], "2 PM to 4 PM"),
+])
+def test_full_slot_is_offered_again_by_phone(replies, words, booked):
+    call, said, _, _ = ring(["3", "speak", "speak", "speak", "1", *replies],
+                            ["Not heating.", "Gandhi Bazaar.", "11 a.m.", *words], visit="SR-1003")
+    day = phone.day_name(date.fromisoformat(call["offer_date"]), "English")
+    offers = [text for text in said if "press 1 for" in text]
+    assert offers[0].startswith("11 AM to 1 PM is full tomorrow. Free slots tomorrow: press 1 for 2 PM to 4 PM, 2 for")
+    assert offers[1].startswith(f"No problem. Free slots on {day}: press 1 for 9 AM to 11 AM") and "5 if none" in offers[1]
+    if words:
+        assert f"I heard 2 PM on {day}. If that's right, press 1. If not, say the time again." in said
+    assert said[-1].startswith(f"Your visit is confirmed for {day}, {booked}.")
+
+
+@pytest.mark.parametrize("text, passes", [("None.", True), ("Next day", True), ("Neither", True), ("name.", False), ("one", False)])
+def test_short_replies_to_an_offer(text, passes):
+    assert phone.usable(text, "time", True) is passes
 
 
 @pytest.mark.parametrize("words, most", [(["Sometime after lunch"] * 9, 3), (["2 PM", "4 PM"] * 5, 8)])

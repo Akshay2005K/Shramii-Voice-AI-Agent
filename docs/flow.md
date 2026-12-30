@@ -33,7 +33,8 @@ flowchart TD
   N -->|Complete| T{Decision agent: plan the schedule}
   N -->|Unsupported time| J[Offer closest eligible window when available]
   J --> E
-  T -->|No matching slot| H
+  T -->|Slot full: list free slots, tomorrow then the day after| E
+  T -->|Nothing suits| H
   T -->|Same slot| V[Reply with the decision and reason]
   T -->|Moved or cancelled| Y[Offer the vacancy to the first waiting customer]
   Y --> V

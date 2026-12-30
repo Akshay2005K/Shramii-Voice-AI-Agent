@@ -50,6 +50,9 @@ export type Call = {
   provider: string | null
   clarification_count: number
   suggested_hour?: number | null
+  /** The free slots last offered, and their day. The numbers match the keys: 1 is the first. */
+  offer_hours: number[]
+  offer_date: string | null
 }
 
 /** `reason` says why Call is disabled. `status` and `message` describe this visit's latest phone call. */

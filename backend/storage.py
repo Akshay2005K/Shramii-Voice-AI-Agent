@@ -1,6 +1,7 @@
 """PostgreSQL owns live state. MongoDB receives immutable, replayable call snapshots."""
 import logging
 import os
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from psycopg2.extras import Json
@@ -11,7 +12,7 @@ from sqlalchemy import create_engine, text
 from .data import CUSTOMERS, TECHNICIANS, VISITS, WAITING
 from .models import Assignment, Call, Plan
 from .reviews import Review, validate_change
-from .scheduling import BOOKING_REVIEWS, Board
+from .scheduling import BOOKING_REVIEWS, IST, Board
 
 logger = logging.getLogger("uvicorn.error.shramii.storage")
 QUERIES = {
@@ -80,16 +81,19 @@ class Storage:
 
     @staticmethod
     def roll_demo_date(conn):
-        """Move only the simulator's single seeded day. Preserve all call history."""
+        """Move the simulator's two days together. Preserve all call history."""
         days = conn.execute(text("SELECT id, service_date FROM visits FOR UPDATE")).all()
         conn.execute(text("SELECT pg_advisory_xact_lock(184033)"))
         ids = {row.id for row in days}
         if not set(VISITS) <= ids <= set(VISITS) | {f"SR-{2000+i}" for i in range(1, len(WAITING)+1)}:
             return
-        if len({row.service_date for row in days}) != 1:
+        dates = sorted({row.service_date for row in days}, reverse=True)
+        shift = (datetime.now(IST).date() + timedelta(days=1) - dates[-1]).days
+        if shift <= 0 or (dates[0] - dates[-1]).days > 1:
             return
-        conn.execute(text("""UPDATE visits SET service_date = (now() AT TIME ZONE 'Asia/Kolkata')::date + 1
-                             WHERE service_date <= (now() AT TIME ZONE 'Asia/Kolkata')::date"""))
+        for day in dates:  # Later day first, so that no slot is taken twice on the way.
+            conn.execute(text("UPDATE visits SET service_date = service_date + :shift WHERE service_date=:day"),
+                         {"shift": shift, "day": day})
 
     def close(self):
         self.mongo.close()
@@ -155,13 +159,13 @@ class Storage:
         # Serialize the capacity read, reservation update and FIFO promotion together.
         conn.execute(text("SELECT pg_advisory_xact_lock(184033)"))
         cls.read_board(conn, " FOR UPDATE OF w").commit(plan)
-        if not plan.after:
-            conn.execute(text("DELETE FROM schedule WHERE visit_id=:id"), {"id": plan.visit_id})
-        else:
+        # Replace the row. Changing the date first would briefly clash with the old hour on the new day.
+        conn.execute(text("DELETE FROM schedule WHERE visit_id=:id"), {"id": plan.visit_id})
+        if plan.after:
             slot = plan.after.model_dump()
-            conn.execute(text("""UPDATE schedule SET hour=:hour, technician_id=:technician_id,
-                finalized=true, reason=:reason WHERE visit_id=:visit_id"""), slot)
-            conn.execute(text("UPDATE visits SET hour=:hour WHERE id=:visit_id"), slot)
+            conn.execute(text("UPDATE visits SET hour=:hour, service_date=:service_date WHERE id=:visit_id"), slot)
+            conn.execute(text("""INSERT INTO schedule(visit_id,service_date,technician_id,hour,reason,finalized)
+                VALUES (:visit_id,:service_date,:technician_id,:hour,:reason,true)"""), slot)
         if plan.promoted:
             args = {**plan.promoted.model_dump(), **plan.offered.model_dump()}
             conn.execute(text("DELETE FROM waiting_list WHERE customer_id=:customer_id"), args)
@@ -186,7 +190,7 @@ class Storage:
             conn.execute(text("""INSERT INTO operator_actions(visit_id,version,actor,action)
                 VALUES (:id,:version,:actor,:action)"""), dict(**args, actor=actor,
                 action="respond" if reply else "restart" if version else "start"))
-            if plan and not plan.handoff:
+            if plan and plan.before:
                 self.schedule(conn, plan)
             reason = call.handoff
             snapshot = call.model_dump(mode="json")
@@ -194,7 +198,7 @@ class Storage:
                 "_id": f"{call.visit_id}:{call.version}", **snapshot,
                 "extracted": {"choice": call.choice, **call.details},
                 "human_handoff": bool(reason),
-                "decision": reason or call.decision or ("start" if reply is None else call.step),
+                "decision": reason or call.decision or (plan and plan.decision) or ("start" if reply is None else call.step),
             }
             args.update(customer=customer, snapshot=Json(snapshot), event=Json(event),
                         reply=reply, choice=call.choice, reason=reason, language=call.language)

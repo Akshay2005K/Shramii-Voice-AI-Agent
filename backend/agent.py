@@ -10,7 +10,8 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from .dialogue import DIGITS, GREETING, PROMPTS, detect_language, has_time, question_answer
+from .dialogue import (CLOCK, DIGITS, GREETING, NAMED_NEXT_DAY, NAMED_TOMORROW, NEXT_DAY, PROMPTS, day_name,
+                       detect_language, has_time, menu, question_answer, refuses)
 from .models import Call, Language, Plan, Turn, Visit
 from .understanding import FAQAnswer, Interpretation, interpret, invoke
 from .faq import retrieve
@@ -166,6 +167,41 @@ def acknowledgement(parsed, details, changed, hindi):
     return re.sub(r"\[(problem|time|landmark)\]", lambda m: details[m[1]], phrase)
 
 
+def next_day(call, slot, board):
+    """Tomorrow doesn't suit. Try the day after, once."""
+    if (call.offer_date or slot.service_date) == board.days[1]:
+        return "refuse_slots"
+    call.offer_date = board.days[1]
+    return "list_slots"
+
+
+def choose_slot(call, text, intent, slot, board):
+    """Handle a key press, a refusal or a change of day. Anything else keeps its intent."""
+    value = text.translate(DIGITS).strip(" .!।")
+    hours = call.offer_hours
+    if hours and (value.isdigit() or intent == "confirm"):
+        number = int(value) if value.isdigit() else 1 if len(hours) == 1 else 0  # "Yes" needs a single slot.
+        if 1 <= number <= len(hours):
+            call.suggested_hour = hours[number - 1]
+            return "accept_offer"
+        return next_day(call, slot, board) if number == len(hours) + 1 else "unclear"
+    if intent == "cancel" or CLOCK.search(value):
+        return intent
+    if intent == "decline_offer":
+        return "list_slots"
+    if intent == "unavailable":
+        call.choice = "reschedule"
+        return next_day(call, slot, board)
+    if NAMED_NEXT_DAY.search(value) and call.offer_date == board.days[1]:
+        return "list_slots"  # Already there, so repeat the list.
+    if NEXT_DAY.search(value) or hours and (intent == "reschedule" or refuses(value)):
+        return next_day(call, slot, board)
+    if hours and NAMED_TOMORROW.search(value):
+        call.offer_date = board.days[0]
+        return "list_slots"
+    return intent
+
+
 def build_agent(provider):
     async def understand(state: State):
         call = state["call"].model_copy(deep=True)
@@ -182,6 +218,12 @@ def build_agent(provider):
                 intent = "decline_offer"
             if intent != "accept_offer":
                 call.suggested_hour = None
+        board, slot = state["board"], state["board"].slots.get(call.visit_id)
+        if call.offer_date and slot and call.offer_date not in board.days:
+            call.offer_date, call.offer_hours = None, []  # The offer is from an earlier day.
+        choosing = call.step == "time" and call.choice and slot
+        if choosing and intent not in {"opt_out", "urgent", "human", "no_answer", "incomplete", "accept_offer"}:
+            intent = choose_slot(call, text, intent, slot, board)
         parsed = None
         call.understanding = "rules"
         call.provider = None
@@ -219,6 +261,8 @@ def build_agent(provider):
                 # Require explicit commands before releasing a reservation or blocking a customer.
                 if intent in {"cancel", "opt_out"}:
                     intent = "human"
+                elif choosing and call.offer_hours and intent in {"unavailable", "reschedule"} and not has_time(text):
+                    intent = next_day(call, slot, board)
         if language and (request or language != call.language):
             call.language = language
             call.source = "Requested" if request else "Detected"
@@ -226,6 +270,8 @@ def build_agent(provider):
 
     def route(state: State):
         intent = state["intent"]
+        if intent in {"list_slots", "refuse_slots"}:
+            return "decision"
         if intent == "visit_question":
             return "visit_question"
         if intent in HANDOFF and intent != "unclear":
@@ -274,6 +320,11 @@ def build_agent(provider):
         text = state["text"]
         prefix = state.get("prefix", "")
         unsupported = ""
+        if has_time(text) and state["board"].slots.get(call.visit_id):
+            if NEXT_DAY.search(text):
+                call.offer_date = state["board"].days[1]
+            elif NAMED_TOMORROW.search(text):
+                call.offer_date = state["board"].days[0]
         if parsed or state["intent"] == "free_text":
             fields = extract(text, parsed, call.step)
             for key, value in fields.items():
@@ -283,7 +334,7 @@ def build_agent(provider):
                     unsupported = value
                     # An unsupported interval is not permission to book a wider slot.
                     call.details.pop("time", None)
-                    prefix = PROMPTS[call.language]["clarify"]
+                    prefix = "" if call.offer_hours else PROMPTS[call.language]["clarify"]
                     continue
                 if key == "problem" and key in before and not CORRECTION.match(text):
                     if value.casefold() in before[key].casefold():
@@ -298,8 +349,9 @@ def build_agent(provider):
         prefix = state.get("prefix", "")
         call.step = next((k for k in ("problem", "landmark", "time") if k not in call.details), "done")
         slot = state["board"].slots.get(call.visit_id)
-        if call.step == "time" and slot and state.get("unsupported"):
-            call.suggested_hour = nearest_window(state["unsupported"], state["board"].options(call), slot.hour)
+        if call.step == "time" and slot and state.get("unsupported") and not call.offer_hours:
+            call.suggested_hour = nearest_window(
+                state["unsupported"], state["board"].options(call, call.offer_date), slot.hour)
         if call.details != before:
             call.clarification_count = 0
             changed = [k for k in call.details if call.details[k] != before.get(k)]
@@ -365,10 +417,17 @@ def build_agent(provider):
         return {"intent": "unknown"}
 
     def decision(state: State):
-        """Assign the slot, fill any vacancy from the waiting list and give one reason."""
+        """Assign the slot and fill any vacancy, or offer the free slots. Always give one reason."""
         call = state["call"]
-        plan = state["board"].plan(call)
-        call.decision = plan.decision
+        plan = state["board"].plan(call, refused=state["intent"] == "refuse_slots")
+        call.offer_hours = plan.offer_hours
+        if plan.offer_hours:
+            call.step, call.offer_date = "time", plan.offer_date
+            call.details.pop("time", None)
+            call.offers += 1
+            call.clarification_count = 0
+        else:
+            call.decision = plan.decision
         return {"call": call, "plan": plan}
 
     def clarify(state: State):
@@ -376,7 +435,7 @@ def build_agent(provider):
         prefix = state.get("prefix", "")
         if call.language and intent == "unclear":
             call.clarification_count += 1
-            if call.step == "time":
+            if call.step == "time" and not call.offer_hours:
                 prefix = PROMPTS[call.language]["clarify"]
         return {"call": call, "prefix": prefix}
 
@@ -384,7 +443,7 @@ def build_agent(provider):
         call = state["call"]
         plan = state.get("plan")
         if plan:  # The decision agent could not place the visit.
-            call.handoff = plan.handoff
+            call.handoff, call.step = plan.handoff, "done"
             return {"call": call}
         reason, en, hi = HANDOFF[state["intent"]]
         call.handoff, call.step = reason, "done"
@@ -398,8 +457,13 @@ def build_agent(provider):
             answer = plan.reply
         elif call.suggested_hour is not None and not call.handoff:
             hour = call.suggested_hour
-            current = hour == state["board"].slots[call.visit_id].hour
+            board = state["board"]
+            slot = board.slots[call.visit_id]
+            day = call.offer_date or slot.service_date
+            current = (day, hour) == (slot.service_date, slot.hour)
             window = f"{hour:02}:00–{hour+2:02}:00 IST"
+            if day != board.days[0]:
+                window = f"{day_name(day, call.language)}, {window}"
             landmark = call.details["landmark"]
             requested = state["unsupported"].strip(" .")
             if call.language == "Hindi":
@@ -413,7 +477,12 @@ def build_agent(provider):
                     intro = f"I've noted the landmark — {landmark}."
                 answer = f"{intro} We don't have a two-hour slot matching “{requested}”. {offer}"
         elif not call.handoff:
-            prompt = PROMPTS[call.language][call.step] if call.language else GREETING
+            if call.offer_hours:
+                prompt = state["board"].listing(call, call.offer_hours, call.offer_date)
+            elif call.language and call.step == "menu":
+                prompt = menu(call.language, state["visit"].service_date)
+            else:
+                prompt = PROMPTS[call.language][call.step] if call.language else GREETING
             answer = (answer + " " + prompt).strip()
         call.version += 1
         call.turns.extend([Turn(role="customer", text=state["text"], language=state["detected"]),
@@ -429,7 +498,7 @@ def build_agent(provider):
     for node in (understand, calling, details, next_question, visit_question, faq, clarify, decision, handoff, respond):
         graph.add_node(node)
     graph.add_edge(START, "understand")
-    graph.add_conditional_edges("understand", route, ["calling", "details", "visit_question", "faq", "clarify", "handoff"])
+    graph.add_conditional_edges("understand", route, ["calling", "details", "visit_question", "faq", "clarify", "handoff", "decision"])
     graph.add_conditional_edges("visit_question", lambda s: "handoff" if s["intent"] == "unknown" else "respond",
                                 ["handoff", "respond"])
     graph.add_conditional_edges("faq", lambda s: "handoff" if s["intent"] == "unknown" else "respond",

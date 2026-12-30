@@ -38,7 +38,7 @@ docker compose -f deploy/compose.yaml up -d --wait api
 docker compose -f deploy/compose.yaml stop api
 ```
 
-Create a private JSON file outside the repository. Replace the date with tomorrow in Asia/Kolkata. Visit IDs use SR-1000 through SR-1999. SR-2001 through SR-2999 are reserved for waitlist promotions. Hours are 9, 11, 14 and 16. Waiting list order is first in, first out.
+Create a private JSON file outside the repository. Replace the date with tomorrow in Asia/Kolkata. Visit IDs use SR-1000 through SR-1999. SR-2001 through SR-2999 are reserved for waitlist promotions. Hours are 9, 11, 14 and 16. Waiting list order is first in, first out. A customer can move to the day after the roster's date. Include that visit when you prepare the next day's roster, because each board is imported once and starts empty.
 
 ```json
 {

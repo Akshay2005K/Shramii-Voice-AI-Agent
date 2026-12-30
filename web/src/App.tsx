@@ -8,7 +8,7 @@ import { simulatorApi, subscribeRoster, type Roster } from "@/lib/api"
 import { Schedule } from "@/components/Schedule"
 import { ReviewHistory, Reviews } from "@/components/ReviewQueue"
 import { Button } from "@/components/ui/button"
-import { queueView, timeRange, type Period, type Visit } from "@/lib/queue"
+import { boardDays, movedDay, queueView, timeRange, type Period, type Visit } from "@/lib/queue"
 import { goTo, usePage, type Page } from "@/lib/usePage"
 import { cn } from "@/lib/utils"
 
@@ -26,10 +26,11 @@ function tomorrow() {
 
 function VisitDetails({ visit, roster }: { visit: Visit, roster: Roster }) {
   const active = roster.slots.some(slot => slot.visit_id === visit.id)
+  const moved = movedDay(roster.slots, visit.id)
   const details = [
     { icon: Wrench, label: "Appliance", value: visit.appliance },
     { icon: MapPin, label: "Location", value: visit.area + ", Bengaluru" },
-    { icon: Clock3, label: "Booked time", value: active ? timeRange(visit.hour) + " IST" : "Cancelled" },
+    { icon: Clock3, label: "Booked time", value: active ? (moved && moved + ", ") + timeRange(visit.hour) + " IST" : "Cancelled" },
     { icon: Languages, label: "Booking language", value: visit.language ?? "No preference saved" },
   ]
   return (
@@ -85,7 +86,7 @@ export function App() {
   )
   const { matches, current } = queueView(data.visits, query, period, selected)
   const active = new Set(data.slots.map(s => s.visit_id))
-  const day = data.slots[0]?.service_date
+  const day = boardDays(data.slots)[0]
   const links: Record<Page, string> = { calls: "Call queue", schedule: "Schedule", reviews: "Reviews (" + data.reviews.length + ")" }
 
   return (
@@ -157,7 +158,9 @@ export function App() {
                     </span>
                   </span>
                   <span className="hidden text-slate-600 sm:block">{visit.appliance}</span>
-                  <span className="text-slate-600">{active.has(visit.id) ? timeRange(visit.hour) : "Cancelled"}</span>
+                  <span className="text-slate-600">{active.has(visit.id) ? timeRange(visit.hour) : "Cancelled"}
+                    <span className="block text-xs text-indigo-700">{movedDay(data.slots, visit.id)}</span>
+                  </span>
                   <ChevronRight size={16} aria-hidden className={current?.id === visit.id ? "text-primary" : "text-slate-400"} />
                 </button>
               ))}

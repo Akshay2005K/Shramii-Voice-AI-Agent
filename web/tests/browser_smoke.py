@@ -114,8 +114,30 @@ def check_reviews(browser):
     expect(page.get_by_text("Sanjay Prasad's case is done.")).to_be_visible()
     expect(page.get_by_text("No open cases.")).to_be_visible()
     page.get_by_role("link", name="Call queue").click()
+    check_next_day(page)
+    page.get_by_role("link", name="Call queue").click()
     expect(page.get_by_role("searchbox", name="Search visits")).to_be_visible()
     page.close()
+
+
+def check_next_day(page):
+    """The earlier scenarios filled tomorrow, so the agent offers the day after."""
+    page.get_by_role("button", name="Rohan Kumar", exact=False).click()
+    button(page, "Text").click()
+    for text in ("3", "Not heating", "Near the park", "9 AM"):
+        send(page, text)
+    log = page.get_by_role("log")
+    expect(log).to_contain_text("09:00–11:00 is full tomorrow. Nothing else is free tomorrow.")
+    expect(page.get_by_role("button", name="5 · None of these")).to_be_visible()
+    page.get_by_role("button", name="1 · 9 AM – 11 AM").click()
+    expect(page.get_by_text("Simulation complete", exact=False)).to_be_visible()
+    button(page, "Close simulation").click()
+    page.get_by_role("link", name="Schedule").click()
+    days = page.get_by_role("group", name="Day").get_by_role("button")
+    expect(page.get_by_text("Rohan Kumar")).to_have_count(0)
+    days.nth(1).click()
+    expect(page.get_by_text("Rohan Kumar")).to_be_visible()
+    expect(page.get_by_text("1 confirmed · 0 provisional · 11 open")).to_be_visible()
 
 
 def check_phone(browser):

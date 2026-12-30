@@ -27,18 +27,20 @@ def booking(provider):
     graph = build_agent(provider)
 
     @ls.traceable(name="Attempt repair reschedule")
-    async def attempt(requested_time: str):
+    async def attempt(*time_replies: str):
         visit = VISITS["SR-1003"]
         call = opening(visit, version=1)
         board = Board.demo()
         model_turns = 0
-        for reply in ["3", "Motor noise", "Metro gate", requested_time]:
+        for reply in ["3", "Motor noise", "Metro gate", *time_replies]:
             result = await graph.ainvoke({"visit": visit, "call": call, "text": reply, "board": board})
             call = result["call"]
             model_turns += call.understanding == "model"
         if provider and not model_turns:
             raise RuntimeError("Groq did not interpret any reply")
-        plan = result["plan"]
+        plan = result.get("plan")
+        if plan is None or plan.offer_hours:
+            raise RuntimeError("The call ended before a decision")
         if plan.handoff:
             raise BookingFailed(plan.handoff)
         board.commit(plan)
@@ -150,17 +152,17 @@ async def run(upload=False, groq=False):
             ids.append(uuid4())
             result = await live_booking(langsmith_extra={"run_id": ids[0]})
             print("Groq turns:", result["model_turns"], result["decision"])
-        for time in (() if groq else ("4 PM", "11 AM")):
+        for replies in (() if groq else (("4 PM",), ("11 AM", "none of these", "none of these"))):
             run_id = uuid4()
             ids.append(run_id)
             try:
-                result = await attempt(time, langsmith_extra={"run_id": run_id})
+                result = await attempt(*replies, langsmith_extra={"run_id": run_id})
             except BookingFailed as error:
-                if time != "11 AM" or str(error) != "Requested slot full":
+                if replies[0] != "11 AM" or str(error) != "No suitable slot":
                     raise
-                print("11 AM booking failed as expected. Requested slot full, sent to review.")
+                print("11 AM was full and no other slot suited. Failed as expected, sent to review.")
             else:
-                if time != "4 PM" or result["hour"] != 16 or result["promoted"] != "SR-2001":
+                if replies != ("4 PM",) or result["hour"] != 16 or result["promoted"] != "SR-2001":
                     raise RuntimeError("Unexpected scheduling result")
                 print("4 PM booked. SR-2001 promoted.")
     if client:

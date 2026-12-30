@@ -64,7 +64,7 @@ def extract(text: str, parsed: Interpretation | None, step: str) -> dict[str, st
     else:
         # Never turn "after 3 PM" into "3 PM" or select one of competing times.
         if len(times) != 1 or re.search(
-            r"\b(?:maybe|sometime|not sure|not available|or|shayad|except|around|today|day after tomorrow)\b"
+            r"\b(?:maybe|sometime|not sure|not available|or|shayad|except|around|today)\b"
             r"|\b(?:not|avoid|can't|cannot)\s+(?:(?:at|after|before)\s+)?\d|शायद| या ", text, re.I
         ):
             fields.pop("time", None)

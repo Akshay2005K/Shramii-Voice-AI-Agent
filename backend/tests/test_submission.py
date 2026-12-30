@@ -31,7 +31,7 @@ def test_forbidden_workspace_stops_before_upload(monkeypatch):
     client.flush.assert_not_called()
 
 
-@pytest.mark.parametrize("error", [None, "Requested slot full"])
+@pytest.mark.parametrize("error", [None, "No suitable slot"])
 def test_verify_trace_in_project(error):
     client = Mock()
     client.read_project.return_value.id = "project-id"
@@ -64,8 +64,8 @@ def test_traced_attempts_use_the_model():
     attempt = booking(Provider("Groq", chain, chain, 1))
     result = asyncio.run(attempt("4 PM"))
     assert result["model_turns"] == 2 and result["hour"] == 16
-    with pytest.raises(BookingFailed, match="Requested slot full"):
-        asyncio.run(attempt("11 AM"))
+    with pytest.raises(BookingFailed, match="No suitable slot"):
+        asyncio.run(attempt("11 AM", "none of these", "none of these"))
 
 
 @pytest.mark.parametrize("error,message", [(401, "rejected GROQ_API_KEY"), (429, "rate limit")])

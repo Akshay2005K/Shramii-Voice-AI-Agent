@@ -1,20 +1,33 @@
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
 import type { Roster } from "@/lib/api"
-import { timeRange } from "@/lib/queue"
+import { boardDays, dayLabel, timeRange } from "@/lib/queue"
 
 export function Schedule({ data, select, openCase }: {
   data: Roster, select: (id: string) => void, openCase: (id: string) => void
 }) {
   const visits = new Map(data.visits.map(v => [v.id, v]))
-  const confirmed = data.slots.filter(s => s.finalized).length
+  const [later, setLater] = useState(false)
+  const days = boardDays(data.slots)
+  const slots = data.slots.filter(s => s.service_date === days[Number(later)])
+  const confirmed = slots.filter(s => s.finalized).length
   return <section aria-label="Technician schedule" className="space-y-5">
-    <p className="text-sm text-slate-600">
-      {confirmed} confirmed · {data.slots.length - confirmed} provisional · {data.technicians.length * 4 - data.slots.length} open
-    </p>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="text-sm text-slate-600">
+        {confirmed} confirmed · {slots.length - confirmed} provisional · {data.technicians.length * 4 - slots.length} open
+      </p>
+      <div className="flex gap-1" role="group" aria-label="Day">
+        {days.map((day, i) => (
+          <Button key={day} aria-pressed={later === !!i} variant={later === !!i ? "default" : "ghost"}
+            onClick={() => setLater(!!i)}>{dayLabel(day)}</Button>
+        ))}
+      </div>
+    </div>
     <div className="grid gap-4 md:grid-cols-3">
       {data.technicians.map(tech => <article key={tech.id} className="panel overflow-hidden">
         <h2 className="bg-[#23204d] px-5 py-4 font-semibold text-white">{tech.name}</h2>
         {[9, 11, 14, 16].map(hour => {
-          const slot = data.slots.find(s => s.technician_id === tech.id && s.hour === hour)
+          const slot = slots.find(s => s.technician_id === tech.id && s.hour === hour)
           const visit = slot && visits.get(slot.visit_id)
           return <div key={hour} className="min-h-32 border-b border-slate-100 p-4">
             <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-600">

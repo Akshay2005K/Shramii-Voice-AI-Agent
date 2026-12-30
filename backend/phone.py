@@ -25,6 +25,7 @@ import sys
 import time
 import wave
 from collections import deque
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -35,7 +36,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from .agent import command
-from .dialogue import has_time
+from .dialogue import NEXT_DAY, day_name, has_time, refuses
 from .exotel import SETTINGS, Exotel, ExotelError, last_digits
 from .speech import SPELLINGS
 
@@ -48,6 +49,7 @@ PATIENCE = 12  # Seconds to wait for a reply, and the longest reply.
 
 HELLO = "Hello, this is Shramii, the automated assistant for your appliance repair visit. "
 AFTER_BEEP = " Please answer after the beep."
+OR_SAY = " You can also say a time."
 MOMENT = "One moment, please."
 UNHEARD = "Sorry, I didn't catch that. "
 ENGLISH_ONLY = "Sorry, I can only speak English on the phone. "
@@ -154,7 +156,8 @@ def usable(text: str, step: str, sure: bool) -> bool:
     if not sure or not words or set(words) <= FILLER:
         return False
     # A short reply with no time in it, such as "name.", is almost always misheard here.
-    return step != "time" or bool(intent) or len(words) > 2 or has_time(text) or words[0] in {
+    return step != "time" or bool(intent or refuses(text) or NEXT_DAY.search(text)) or len(words) > 2 or has_time(
+        text) or words[0] in {
         "yes", "yeah", "no", "sure", "morning", "afternoon", "evening", "noon"}
 
 
@@ -404,15 +407,21 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
                 await agent.reply("English please")
                 before = ENGLISH_ONLY
             # Never ask the same thing forever. The app counts replies it couldn't use.
-            here = (agent.call["step"], agent.call["details"])
+            here = (agent.call["step"], agent.call["details"], agent.call["offers"])
             asked, place = (asked + 1 if here == place else 1), here
             if not agent.finished and (asked > MOST_TRIES or agent.call["clarification_count"] >= 3):
                 log("No progress on this question, so ending the call with a follow-up")
                 proposed = ""
                 await agent.reply("[no answer]")
             step = agent.call["step"]
-            question = (f"I heard {proposed.strip(' .')}. If that's right, press 1. If not, say the time again."
-                        if proposed else agent.words)
+            offered = agent.call["offer_date"] if agent.call["offer_hours"] else None
+            question = agent.words
+            if proposed:
+                day = f" on {day_name(date.fromisoformat(offered), 'English')}" if offered and not re.search(
+                    r"\b(?:day|tomorrow)\b", proposed, re.I) else ""
+                question = f"I heard {proposed.strip(' .')}{day}. If that's right, press 1. If not, say the time again."
+            elif offered:
+                question += OR_SAY
             if agent.finished or step == "menu":
                 await say(before + question)
             else:
