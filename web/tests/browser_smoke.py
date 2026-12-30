@@ -1,8 +1,10 @@
 """Exercise the running React UI against a fresh local FastAPI process in CI."""
 
+import os
+
 from playwright.sync_api import expect, sync_playwright
 
-URL = "http://localhost:5173/"
+URL = os.getenv("DEMO_URL", "http://localhost:5173/")
 
 
 def button(page, name):
@@ -12,6 +14,46 @@ def button(page, name):
 def send(page, text):
     page.get_by_role("textbox", name="Customer reply").fill(text)
     button(page, "Send reply").click()
+
+
+def check_voice(browser):
+    """Exercise the browser speech callbacks without a microphone or cloud service."""
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.add_init_script("""
+        window.spoken = []
+        window.SpeechRecognition = class {
+            start() { window.mic = this }
+            abort() { this.aborted = true }
+        }
+        Object.defineProperty(window, "speechSynthesis", {value: {
+            speak: u => window.spoken.push([u.lang, u.text]),
+            cancel: () => { window.stopped = true }
+        }})
+    """)
+    page.goto(URL)
+    # Start a fresh bilingual visit independent of the dashboard restart test.
+    page.get_by_role("button", name="Meera Joshi", exact=False).click()
+    button(page, "Simulate call").click()
+    button(page, "Read replies aloud").click()
+    page.wait_for_function("spoken.length >= 2")
+    assert page.evaluate("spoken.slice(-2).map(item => item[0])") == ["en-IN", "hi-IN"]
+    button(page, "Dictate · en-IN").click()
+    page.evaluate("mic.onerror({error: 'not-allowed'})")
+    expect(page.get_by_text("Microphone blocked.", exact=False)).to_be_visible()
+    send(page, "Hindi")
+    button(page, "Dictate · hi-IN").click()
+    assert page.evaluate("mic.lang") == "hi-IN"
+    page.evaluate("mic.onresult({results: [[{transcript:'एक'}]]})")
+    draft = page.get_by_role("textbox", name="Customer reply")
+    expect(draft).to_have_value("1")
+    customers = page.get_by_role("log").get_by_text("Customer", exact=True)
+    expect(customers).to_have_count(1)
+    button(page, "Send reply").click()
+    expect(customers).to_have_count(2)
+    button(page, "Dictate · hi-IN").click()
+    button(page, "Close simulation").click()
+    page.wait_for_function("mic.aborted && stopped")
+    page.close()
 
 
 def check_dashboard(browser):
@@ -51,5 +93,6 @@ if __name__ == "__main__":
         chromium = driver.chromium.launch(channel="chrome", headless=True)
         try:
             check_dashboard(chromium)
+            check_voice(chromium)
         finally:
             chromium.close()

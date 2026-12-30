@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { AudioLines, Languages, MessageCircle, RotateCcw, Send, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useCall } from "@/lib/useCall"
+import { VoiceControls } from "./VoiceControls"
 import { cn } from "@/lib/utils"
 import type { Visit } from "@/lib/queue"
 
@@ -15,6 +16,7 @@ export function CallSimulator({ visit }: { visit: Visit }) {
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState("")
+  const [open, setOpen] = useState(false)
   const { call, live, pending, error, unavailable, submit } = useCall(visit.id)
   const complete = call?.step === "cancelled" || call?.step === "done"
 
@@ -59,6 +61,7 @@ export function CallSimulator({ visit }: { visit: Visit }) {
       <Button className="w-full py-3" disabled={pending} onClick={async () => {
         if (!session && !(await submit("start"))) return
         dialog.current?.showModal()
+        setOpen(true)
         scrollToReply()
         input.current?.focus()
       }}>
@@ -66,11 +69,11 @@ export function CallSimulator({ visit }: { visit: Visit }) {
         {complete ? "Review simulation" : session ? "Resume simulation" : "Simulate call"}
       </Button>
 
-      <dialog ref={dialog} aria-labelledby="call-title" className="call-dialog">
+      <dialog ref={dialog} aria-labelledby="call-title" className="call-dialog" onClose={() => setOpen(false)}>
         <div className="flex max-h-[90dvh] flex-col">
           <header className="flex items-center justify-between bg-[#23204d] px-5 py-4 text-white">
             <div>
-              <p className="text-xs text-indigo-200">Text simulation · {visit.id}</p>
+              <p className="text-xs text-indigo-200">Call simulation · {visit.id}</p>
               <h2 id="call-title" className="text-lg font-semibold">{visit.customer}</h2>
             </div>
             <Button variant="ghost" className="text-white" aria-label="Close simulation" onClick={() => dialog.current?.close()}>
@@ -114,6 +117,10 @@ export function CallSimulator({ visit }: { visit: Visit }) {
           {(error || unavailable) && <p role="alert" className="px-4 pt-2 text-sm text-red-700">
             {error || "Backend unavailable. Reconnecting…"}
           </p>}
+          {open && session && <VoiceControls call={call} disabled={pending} onDraft={text => {
+            setDraft(text)
+            input.current?.focus()
+          }} />}
           {!session ? (
             <Button className="m-4" disabled={pending} onClick={() => submit("start")}>Start a new call</Button>
           ) : complete ? (

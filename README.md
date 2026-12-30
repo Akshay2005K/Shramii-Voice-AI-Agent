@@ -23,7 +23,7 @@ On later runs set `PYTHON` to the virtual environment interpreter again or activ
 
 The development command starts FastAPI on 127.0.0.1:8000 when available. If another process owns port 8000, FastAPI reserves a free local port and Vite forwards HTTP and WebSocket traffic to it automatically. Use the **API docs** and **Local** URLs printed by this run. An older tab may be connected to a different session.
 
-Open the local URL printed by Vite, normally [localhost:5173](http://localhost:5173). Search by name, appliance, booking ID or area, select a visit and click **Simulate call**. The text simulator uses LangGraph with optional model interpretation and database storage. It makes no phone calls.
+Open the local URL printed by Vite, normally [localhost:5173](http://localhost:5173). Search by name, appliance, booking ID or area, select a visit and click **Simulate call**. The simulator supports typing and optional browser speech with LangGraph, model interpretation and database storage. It makes no phone calls.
 
 To run separately, start `python -m uvicorn backend.main:app --reload` from the repository root and `npm run dev:web` from `web` in a second terminal. Set `SHRAMII_API_TARGET` in that terminal if the API is on a different port. Optional backend settings are in `backend/.env.example`. Copy it to `backend/.env` to customize the browser origin allowlist or log level. No keys are required.
 
@@ -111,6 +111,40 @@ PostgreSQL serializes scheduling decisions with a transaction advisory lock and 
 
 For a successful move, use Divya on a fresh board with the same replies and **After 3 PM**. The 16:00 window becomes confirmed and Neha Jain receives the 09:00 vacancy. The waiting list drops from four to three.
 
+## Phase 7 browser voice
+
+Open **Simulate call** on localhost. Select English or Hindi before dictating to set the recognition language. With no preference, the microphone starts in Indian English. Choose **Dictate**, allow microphone access, speak one answer, review the draft and press **Send**. Saying “one”, “two” or “three” in English or Hindi fills a menu digit. Tap **Stop listening** to discard a recording.
+
+**Read replies aloud** plays the current prompt and new agent replies in the conversation language. **Mute replies** stops playback. Closing the dialog stops both controls. Speech recognition and voices depend on the browser, operating system and installed languages. Type when speech is unavailable. Use fictional data only. The browser may send speech to its own provider. The app sends only the submitted text to FastAPI.
+
+## Phase 8 evaluation and submission
+
+- [Three-minute narrated demo](docs/Shramii-Demo.mp4) includes the running dashboard, in-memory API results and database query examples.
+- [Agent flow](docs/flow.md) and [booking platform integration design](docs/integration.md)
+- [Eight case results](docs/results.md) and [ten bilingual JSONL examples](docs/training.jsonl)
+- [Database schema](backend/migrations/001_visits.sql) and [schedule query](backend/queries/tomorrow.sql). See Phase 3 for the MongoDB queries.
+
+From the repository root, with the development dependencies installed, run
+
+```powershell
+python -m backend.evaluate --write
+python -m backend.trace_demo
+```
+
+The first command regenerates the results and validates the examples against the interpretation schema. The second rehearses two mock bookings locally. Neither command needs a paid model or database.
+
+### LangSmith traces
+
+Add `LANGSMITH_API_KEY` to the ignored `backend/.env` file. Optionally set `LANGSMITH_PROJECT` (default `shramii-demo`). Use a key with permission to write and read traces. The command checks project access before uploading the two fictional demo runs and prints workspace URLs after verifying the recorded outcomes.
+
+For an HTTP 403, check that the token belongs to the intended organization. In **Settings → General**, copy the workspace ID into `LANGSMITH_WORKSPACE_ID` in `backend/.env`. Use the UUID, not the display name. If your workspace is outside the default US region, set `LANGSMITH_ENDPOINT` to its regional API endpoint. Rerun the command from the project root.
+
+```powershell
+python -m backend.trace_demo --upload
+```
+
+The 4 PM reschedule succeeds and promotes SR-2001. The 11 AM attempt hits a full slot. The evaluation wrapper raises `BookingFailed` to mark the unsuccessful booking in LangSmith. The application handles that case as a normal human handoff. Review both traces before sharing them through LangSmith with the evaluator. Workspace URLs may require authentication.
+
 ## Try a bilingual conversation
 
 1. Select **Aditi Rao** or **Meera Joshi**. Their bookings have no saved language, so the greeting asks in both languages. Arjun Sharma starts in Hindi and Divya Nair starts in English.
@@ -159,4 +193,5 @@ Each change should be independently reviewable. Run the checks for the affected 
 4. LangGraph conversation routing, optional LangChain interpretation and human review.
 5. Bilingual FAQ retrieval and grounded replies.
 6. Technician scheduling, review cases and waitlist promotion.
-7. LangSmith tracing and final evaluation. The final evaluation covers the eight assignment cases, ten JSONL examples, diagrams and demo.
+7. Browser dictation and spoken English and Hindi replies.
+8. LangSmith tracing, eight assignment cases, ten JSONL examples, diagrams and demo.

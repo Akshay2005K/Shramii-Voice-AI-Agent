@@ -1,0 +1,27 @@
+# Booking platform integration
+
+Proposed production boundary for a fictional repair service. The simulator runs locally and makes no calls. Dashed connections below require a booking adapter and a telephony provider.
+
+```mermaid
+flowchart LR
+    P[Booking platform] -. visit and availability events .-> A[Booking adapter]
+    A -. versioned upserts .-> F[FastAPI]
+    T[Telephony provider] -. keypad, speech or timeout .-> A
+    F --> G[LangGraph]
+    G --> B[Scheduling policy]
+    B --> D[(PostgreSQL)]
+    D --> O[Outbox worker]
+    O --> M[(MongoDB)]
+    O -. booking decisions .-> A
+    A -. conditional reservation .-> P
+    F --> W[Dashboard via WebSocket]
+```
+
+| Boundary | Contract and recovery |
+| --- | --- |
+| Import | A nightly adapter reads tomorrow's visits, technician availability and waiting list in Asia/Kolkata. Proposed `POST /webhooks/bookings` receives changes. Verify the sender signature and timestamp, persist a unique event ID before acknowledging, ignore old versions and reconcile gaps against the platform. |
+| Conversation | Check consent and opt-out before dialing. Map the provider call ID to a visit. Proposed `POST /webhooks/calls` translates keypad, consented transcripts or timeout into the existing `/api/calls/start` and `/api/calls/respond` requests. Use the saved version. On 409, reread the call and discard duplicates. |
+| Reservation | The platform owns final availability. Submit a conditional `PUT /reservations/{visit_id}` with the platform version and a visit/version idempotency key. Acknowledge confirmation and promote a waiter only after acceptance. On conflict, retain the old reservation, refresh availability and queue review. Reconcile unknown outcomes by key before retrying. |
+| Storage | PostgreSQL holds customers, visits, technicians, schedule, waiting_list, call_sessions, call_responses and escalations. The transaction enforces a unique technician/date/hour and records mongo_outbox. MongoDB stores call_events by visit and version. Use a separate delivery record for platform requests. Retry temporary failures with backoff and flag repeated failures for an operator. |
+
+Limit access by operator role. Keep provider credentials server-side. Redact personal details before tracing and set transcript retention with the service owner. On reconnect, the dashboard reloads current state. A multi-worker deployment would need shared event delivery.
