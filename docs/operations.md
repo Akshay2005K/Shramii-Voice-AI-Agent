@@ -1,6 +1,6 @@
 # DoorStepAI operator pilot
 
-This release covers one dispatch day for one service organisation. Operators enter replies manually. There is no outbound dialler or automatic synchronisation to another booking platform. A confirmed or cancelled visit changes the pilot database. Use fictional data for staging.
+This release covers tomorrow's visits for one service organisation. A customer can move to the day after. Operators enter replies manually. The optional phone line rings one test number and is not meant for real customers. There is no automatic synchronisation to another booking platform. A confirmed or cancelled visit changes the pilot database. Use fictional data for staging.
 
 ## Staff workflow
 

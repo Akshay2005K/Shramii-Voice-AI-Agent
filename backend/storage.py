@@ -198,7 +198,7 @@ class Storage:
                 "_id": f"{call.visit_id}:{call.version}", **snapshot,
                 "extracted": {"choice": call.choice, **call.details},
                 "human_handoff": bool(reason),
-                "decision": reason or call.decision or (plan and plan.decision) or ("start" if reply is None else call.step),
+                "decision": call.reason or "Call started",
             }
             args.update(customer=customer, snapshot=Json(snapshot), event=Json(event),
                         reply=reply, choice=call.choice, reason=reason, language=call.language)

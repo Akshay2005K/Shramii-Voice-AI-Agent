@@ -62,13 +62,14 @@ def report():
              "Each case starts with a fresh SR-1003 in memory. Groq and hosted tracing are disabled.",
              "All eight preserve the original schedule and record each input. Every handoff creates a review.",
              "Case 8 also verifies that a restart returns HTTP 409. No answer is a simulated event.", "",
-             "| Case | Customer turns | Verified outcome | Last agent reply |",
-             "| --- | --- | --- | --- |"]
+             "| Case | Customer turns | Verified outcome | One-line reason | Last agent reply |",
+             "| --- | --- | --- | --- | --- |"]
     with tracing_context(enabled=False):
         for n, (replies, expected) in enumerate(CASES, 1):
             call = run_case(replies, expected)
             actual = ", ".join(f"{k} = {call[k]}" for k in expected)
-            lines.append(f"| {n} | {' → '.join(replies)} | PASS · {actual} | {call['turns'][-1]['text']} |")
+            reason = call["reason"].split(" on ")[0]  # The date changes every day.
+            lines.append(f"| {n} | {' → '.join(replies)} | PASS · {actual} | {reason} | {call['turns'][-1]['text']} |")
     check_samples()
     return "\n".join(lines) + "\n"
 

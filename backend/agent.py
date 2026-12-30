@@ -25,8 +25,10 @@ HANDOFF = {
     "opt_out": ("Opt-out", "We will not call you again.", "हम आपको दोबारा कॉल नहीं करेंगे।"),
     "human": ("Human requested", "Your request is queued for human review.",
               "आपका अनुरोध मानव समीक्षा के लिए दर्ज किया गया है।"),
-    "urgent": ("Urgent appliance issue", "This sounds urgent. I've flagged it for human review.",
-               "यह गंभीर समस्या लगती है। इसे तुरंत मानव समीक्षा के लिए दर्ज किया गया है।"),
+    "urgent": ("Urgent appliance issue", "This sounds urgent. Please stop using the appliance. If it's safe, switch it off and unplug it. "
+               "I've flagged this for human review.",
+               "यह गंभीर समस्या लगती है। कृपया उपकरण का इस्तेमाल बंद करें। अगर सुरक्षित हो, तो उसे बंद करके प्लग निकाल दें। "
+               "इसे तुरंत मानव समीक्षा के लिए दर्ज किया गया है।"),
     "unclear": ("Repeated unclear replies", "I couldn't confirm that. I've requested human review.",
                 "मैं इसकी पुष्टि नहीं कर पाया। मानव समीक्षा का अनुरोध किया गया है।"),
     "cost": ("Unknown repair price", "I don't have a repair estimate. I've requested human review.",
@@ -51,6 +53,7 @@ class State(TypedDict, total=False):
     prefix: str
     previous: dict[str, str]
     phone: bool
+    slot: bool
 
 
 # These run before any model call, so safety and consent never depend on Groq.
@@ -138,6 +141,29 @@ TIME_ONLY = re.compile(
     r"(?:[, ]+(?:please|maybe|tomorrow))?[.! ]*$", re.I)
 
 
+# "Can I get the 11 AM slot?" asks for a time. "Why did nobody come at 11 AM?" doesn't.
+SLOT_WORDS = re.compile(
+    r"^(?:(?:what|how) about )?(?:at )?\d{1,2}(?::\d\d)?\s*(?:[ap]\.?m\.?|baje|बजे)(?: slot)?$"
+    r"|\b(?:what|how) about\b|\b(?:slot|available|free|vacant|possible|book|get|come|visit|change|move|shift|reschedule)\b"
+    r"|\b(?:is|does|will|would) .*\b(?:ok|okay|fine|work)\b"
+    r"|\b(?:aa sak|aa jao|mil sak|mileg|ho sak|chaleg|khali)|आ सक|आ जा|आइए|मिल सक|मिलेग|हो सक|चलेग|खाली|उपलब्ध|स्लॉट", re.I)
+NOT_SLOT = re.compile(
+    r"\b(?:why|who|did|didn't|was|were|came|started|stopped|cost|costs|price|fees?|charges?|pay|refund|kyon|kyun)\b"
+    r"|क्यों|किसने|शुल्क|पैसे|आया|आए थे", re.I)
+VAGUE_TIME = re.compile(
+    r"(?:(?:please|can you|come|visit|sometime|some time|any ?time|maybe|perhaps|around|after|before|at|by|tomorrow|in the|the|"
+    r"kal|shayad|कल|शायद|कभी|कभी भी)[, ]+)*"
+    r"(?:morning|afternoon|evening|lunch|later|any ?time|sometime|(?:lunch|dopahar|dopeher) ke baad|subah|shaam|dopahar"
+    r"|(?:लंच|दोपहर|शाम) के बाद|सुबह|दोपहर|शाम)(?: (?:में|को|mein|ko))?"
+    r"(?:[, ]+(?:please|maybe|perhaps|tomorrow|shayad|शायद|कभी भी|आइए|आना|आ जाइए|aana|aaiye))*[.!?। ]*", re.I)
+
+
+def slot_request(text):
+    """Whether a reply asks for a visit at a named time, even when it is worded as a question."""
+    value = text.replace("’", "'").strip(" .?？!।")
+    return has_time(value) and bool(SLOT_WORDS.search(value)) and not NOT_SLOT.search(value)
+
+
 def plausible_detail(field, value):
     """Reject non-answers and obvious wrong-field replies, including model output."""
     if UNCERTAIN.search(value.replace("’", "'")):
@@ -222,16 +248,49 @@ def after_booking(intent, text):
     return "visit_question" if tomorrow_question(text) is not None or VISIT_TIME.search(text) else "question"
 
 
+def one_line_reason(state: State) -> str:
+    """Say in one line why the agent replied as it did. It is saved as the decision log."""
+    call, intent, plan = state["call"], state["intent"], state.get("plan")
+    if call.handoff:
+        return call.handoff
+    if plan and plan.decision:
+        return plan.decision
+    if not call.language:
+        return "No language chosen yet. Asked for English or Hindi"
+    asked = {"menu": "Menu repeated", "problem": "Asked for the problem", "landmark": "Asked for a landmark",
+             "time": "Asked for a time slot"}.get(call.step, "Asked for more questions")
+    if intent == "language":
+        return f"Customer chose {call.language}. {asked}"
+    if intent == "question":
+        source = f"the FAQ ({call.faq_source})" if call.faq_source else "the booking details"
+        return f"Answered from {source}"
+    if intent == "visit_question":
+        return "Answered with the booked visit time"
+    if intent == "vague_time" or intent == "unclear" and call.step == "time" and not call.offer_hours:
+        return f"No exact time given. {'Asked for a two-hour slot' if call.step == 'time' else asked}"
+    if intent == "unclear":
+        key = state["text"].translate(DIGITS).strip()
+        return (f"Wrong key {key}. {asked}" if key.isdigit() and len(key) <= 4 else f"Unclear reply. {asked}")
+    if call.suggested_hour is not None:
+        return f"No slot matches the requested time. Offered {call.suggested_hour:02}:00"
+    before = state.get("previous") or {}
+    new = [k for k in ("problem", "landmark", "time") if k in call.details and call.details[k] != before.get(k)]
+    lead = {"confirm": "Customer wants to keep the visit", "reschedule": "Customer wants another time",
+            "unavailable": "Customer won't be home, so switched to rescheduling"}.get(intent)
+    noted = "Noted the " + " and ".join(new) if new else None
+    return ". ".join(filter(None, (lead, noted, asked)))
+
+
 def build_agent(provider):
     async def understand(state: State):
         call = state["call"].model_copy(deep=True)
-        text = state["text"]
+        text, appliance = state["text"], state["visit"].appliance
         language, request = detect_language(text)
         intent = command(text)
         if call.questions:
             call.understanding, call.provider, call.faq_source = "rules", None, None
             intent = after_booking(intent, text)
-            if intent == "cost" and await asyncio.to_thread(retrieve, text, call.language, semantic=True):
+            if intent == "cost" and await asyncio.to_thread(retrieve, text, call.language, semantic=True, appliance=appliance):
                 intent = "question"
             return {"call": call, "intent": intent, "parsed": None, "detected": language}
         if intent == "no_answer" and call.choice:
@@ -256,17 +315,25 @@ def build_agent(provider):
         call.faq_source = None
         if not intent and call.language and tomorrow_question(text) is not None:
             intent = "visit_question"
-        if intent == "cost" and await asyncio.to_thread(retrieve, text, language or call.language or "English", semantic=True):
+        if intent == "cost" and await asyncio.to_thread(retrieve, text, language or call.language or "English", semantic=True,
+                                                       appliance=appliance):
             intent = "question"
             language = language or call.language or "English"
-        elif not intent and retrieve(text, language or call.language or "English"):
+        slot_asked = not intent and slot_request(text)
+        if slot_asked and call.step == "menu" and slot:
+            # Naming another time before pressing a key is a request to reschedule.
+            same = preferred_windows(re.sub(r"\s+instead\b", "", text.rstrip(" ?？"), flags=re.I)) == [slot.hour] and not NEXT_DAY.search(text)
+            intent = "confirm" if same else "reschedule"
+        elif not intent and call.step in {"menu", "problem", "landmark"} and VAGUE_TIME.fullmatch(text):
+            intent = "vague_time"
+        elif not intent and not slot_asked and retrieve(text, language or call.language or "English", appliance=appliance):
             intent = "question"
             language = language or call.language or "English"
         if not intent and request:
             intent = "language"
         elif not intent and text.translate(DIGITS).isdigit():
             intent = "unclear"
-        elif not intent and ("?" in text or (call.language and question_answer(text, call, state["visit"].area))):
+        elif not intent and not slot_asked and ("?" in text or (call.language and question_answer(text, call, state["visit"].area))):
             intent = "question"
         elif not intent and text.casefold().strip(".!?") in {"ok", "maybe", "not sure", "pata nahi", "no", "नहीं पता"}:
             intent = "unclear"
@@ -289,12 +356,15 @@ def build_agent(provider):
                     intent = "human"
                 elif choosing and call.offer_hours and intent in {"unavailable", "reschedule"} and not has_time(text):
                     intent = next_day(call, slot, board)
+                if slot_asked and intent in {"question", "unclear", "confirm", "reschedule"}:
+                    intent = "details"
         if state.get("phone") and not request:
             language = call.language
         if language and (request or language != call.language):
             call.language = language
             call.source = "Requested" if request else "Detected"
-        return {"call": call, "intent": intent or "free_text", "parsed": parsed, "detected": language}
+        return {"call": call, "intent": intent or "free_text", "parsed": parsed, "detected": language,
+                "slot": bool(slot_asked)}
 
     def route(state: State):
         intent = state["intent"]
@@ -306,7 +376,7 @@ def build_agent(provider):
             return "handoff"
         if intent == "question":
             return "faq"
-        if intent in {"language", "unclear"} or not state["call"].language:
+        if intent in {"language", "unclear", "vague_time"} or not state["call"].language:
             return "clarify"
         if state["call"].step == "menu" or intent in {"cancel", "reschedule", "unavailable"}:
             return "calling"
@@ -328,7 +398,7 @@ def build_agent(provider):
         if intent == "reschedule":
             call.details.pop("time", None)
         call.step = "problem"
-        return {"call": call, "prefix": PROMPTS[call.language][intent]}
+        return {"call": call, "prefix": "" if state.get("slot") else PROMPTS[call.language][intent]}
 
     def details(state: State):
         call, parsed = state["call"], state["parsed"]
@@ -353,7 +423,9 @@ def build_agent(provider):
                 call.offer_date = state["board"].days[1]
             elif NAMED_TOMORROW.search(text):
                 call.offer_date = state["board"].days[0]
-        if parsed or state["intent"] == "free_text":
+        if parsed or state.get("slot") or state["intent"] == "free_text":
+            if state.get("slot"):
+                text = re.sub(r"\s+instead\b", "", text, flags=re.I).rstrip(" ?？")
             fields = extract(text, parsed, call.step)
             for key, value in fields.items():
                 if not plausible_detail(key, value):
@@ -424,10 +496,11 @@ def build_agent(provider):
     async def faq(state: State):
         call = state["call"]
         language = call.language or "English"
-        match = await asyncio.to_thread(retrieve, state["text"], language, semantic=True)
+        match = await asyncio.to_thread(retrieve, state["text"], language, semantic=True,
+                                        appliance=state["visit"].appliance)
         if match:
             call.faq_source, answer = match
-            if provider:
+            if provider and call.faq_source not in {"general price", "repair price list"}:  # These match by rule.
                 result = await invoke(provider, provider.faq_chain, {"policy": answer, "question": state["text"]})
                 if isinstance(result, FAQAnswer) and result.answer is None:
                     return {"intent": "unknown", "call": call}
@@ -465,6 +538,9 @@ def build_agent(provider):
             call.clarification_count += 1
             if call.step == "time" and not call.offer_hours:
                 prefix = PROMPTS[call.language]["clarify"]
+        elif call.language and intent == "vague_time":
+            call.clarification_count += 1
+            prefix = PROMPTS[call.language]["vague_time"]
         return {"call": call, "prefix": prefix}
 
     def handoff(state: State):
@@ -473,7 +549,7 @@ def build_agent(provider):
         if plan:  # The decision agent could not place the visit.
             call.handoff, call.step = plan.handoff, "done"
             return {"call": call}
-        reason, en, hi = HANDOFF[state["intent"]]
+        reason, en, hi = HANDOFF["unclear" if state["intent"] == "vague_time" else state["intent"]]
         call.handoff, call.step = reason, "done"
         if call.questions and state["intent"] != "opt_out":
             en, hi = en + " Your booking stays confirmed.", hi + " आपकी बुकिंग पक्की रहेगी।"
@@ -514,6 +590,7 @@ def build_agent(provider):
             else:
                 prompt = PROMPTS[call.language][call.step] if call.language else GREETING
             answer = (answer + " " + prompt).strip()
+        call.reason = one_line_reason(state)
         call.version += 1
         call.turns.extend([Turn(role="customer", text=state["text"], language=state["detected"]),
                            Turn(role="agent", text=answer, language=call.language)])
@@ -539,7 +616,7 @@ def build_agent(provider):
                                 ["decision", "clarify"])
     graph.add_conditional_edges("decision", lambda s: "handoff" if s["plan"].handoff else "respond",
                                 ["handoff", "respond"])
-    graph.add_conditional_edges("clarify", lambda s: "handoff" if s["intent"] == "unclear" and
+    graph.add_conditional_edges("clarify", lambda s: "handoff" if s["intent"] in {"unclear", "vague_time"} and
                                 s["call"].clarification_count >= 5 else "respond", ["handoff", "respond"])
     graph.add_edge("handoff", "respond")
     graph.add_edge("respond", END)

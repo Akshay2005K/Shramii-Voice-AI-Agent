@@ -110,6 +110,7 @@ class Call(BaseModel):
     understanding: Literal["rules", "model", "fallback"] = "rules"
     provider: str | None = None  # Preserve historical snapshot labels.
     decision: str | None = None
+    reason: str | None = None  # One line on why the agent gave its latest reply, for the decision log.
     faq_source: str | None = None
     questions: int = 0  # Asked after the booking, at most MOST_QUESTIONS.
 

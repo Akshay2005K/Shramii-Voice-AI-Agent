@@ -1,0 +1,82 @@
+{
+  "note": "Fictional prices for the demo. Labour is included, spare parts are not.",
+  "appliances": {
+    "Refrigerator": {
+      "words": "fridge|refrigerator|फ्रिज|फ़्रिज|रेफ्रिजरेटर",
+      "english": "a refrigerator",
+      "hindi": "रेफ्रिजरेटर",
+      "prices": {
+        "cooling": 1299,
+        "leaking": 599,
+        "power": 999
+      }
+    },
+    "Air conditioner": {
+      "words": "ac|a\\.c|air conditioner|एसी|ए\\.सी|एयर कंडीशनर",
+      "english": "an air conditioner",
+      "hindi": "एसी",
+      "prices": {
+        "cooling": 1499,
+        "leaking": 549,
+        "noise": 699
+      }
+    },
+    "Washing machine": {
+      "words": "washing machine|washer|वॉशिंग मशीन|वाशिंग मशीन",
+      "english": "a washing machine",
+      "hindi": "वॉशिंग मशीन",
+      "prices": {
+        "leaking": 649,
+        "noise": 749,
+        "power": 999
+      }
+    },
+    "Microwave": {
+      "words": "microwave|oven|माइक्रोवेव|ओवन",
+      "english": "a microwave",
+      "hindi": "माइक्रोवेव",
+      "prices": {
+        "heating": 999,
+        "noise": 599,
+        "power": 899
+      }
+    },
+    "Water purifier": {
+      "words": "purifier|water filter|ro|प्यूरीफायर|आरओ",
+      "english": "a water purifier",
+      "hindi": "वॉटर प्यूरीफायर",
+      "prices": {
+        "leaking": 399,
+        "noise": 449,
+        "power": 699
+      }
+    }
+  },
+  "problems": {
+    "cooling": {
+      "english": "not cooling",
+      "hindi": "ठंडा न करना",
+      "words": "not cool(?:ing)?|(?:isn't|is not|stopped|no) cooling|(?:does not|doesn't|won't) cool|not (?:cold|getting cold)|cooling (?:problem|issue|nahi)|thand[ai] nahi|ठंड[ाी] नहीं|कूलिंग (?:नहीं|की (?:समस्या|दिक्कत))"
+    },
+    "leaking": {
+      "english": "leaking water",
+      "hindi": "पानी लीक होना",
+      "words": "leak(?:s|ing|age)?|dripping|pani (?:tapak|gir)\\w*|लीक|लीकेज|पानी (?:टपक|गिर)[^ ]*"
+    },
+    "noise": {
+      "english": "making noise",
+      "hindi": "आवाज़ आना",
+      "words": "nois(?:e|es|y)|awaa?z|आवाज़|आवाज|शोर"
+    },
+    "heating": {
+      "english": "not heating",
+      "hindi": "गर्म न करना",
+      "words": "not heat(?:ing)?|(?:isn't|stopped|no) heating|(?:does not|doesn't|won't) heat|heating (?:problem|issue|nahi)|gar[a]?m nahi|ग(?:र्म|रम) नहीं"
+    },
+    "power": {
+      "english": "not turning on",
+      "hindi": "चालू न होना",
+      "words": "(?:not|isn't|stopped) (?:working|starting|turning on|switching on)|(?:does not|doesn't|won't|will not) (?:start|work|turn on|switch on)|(?:chalu|on|start) nahi|(?:चालू|ऑन|शुरू|स्टार्ट) नहीं"
+    }
+  }
+}

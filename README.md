@@ -7,7 +7,7 @@ DoorStepAI calls customers of a home appliance repair service to confirm tomorro
 | Calling, detail and decision agents | [backend/agent.py](backend/agent.py), [flow diagram](docs/flow.md) |
 | Scheduling rules | [backend/scheduling.py](backend/scheduling.py) |
 | Model calls, prompts and structured output | [backend/understanding.py](backend/understanding.py) |
-| FAQ and price list for RAG | [backend/faq.json](backend/faq.json), [backend/faq.py](backend/faq.py), [backend/semantic.py](backend/semantic.py) |
+| FAQ and price list for RAG | [backend/faq.json](backend/faq.json), [backend/prices.json](backend/prices.json), [backend/faq.py](backend/faq.py), [backend/semantic.py](backend/semantic.py) |
 | PostgreSQL schema and schedule query | [backend/migrations/001_visits.sql](backend/migrations/001_visits.sql), [backend/queries/tomorrow.sql](backend/queries/tomorrow.sql) |
 | Integration design | [docs/integration.md](docs/integration.md) |
 | Results for the 8 test cases | [docs/results.md](docs/results.md) |
@@ -82,9 +82,9 @@ The decision agent makes a plan without changing anything. Saving applies it onl
 
 ### FAQ and price list
 
-[faq.json](backend/faq.json) holds ten entries with example questions and approved answers in English and Hindi. All prices are made up.
+[faq.json](backend/faq.json) holds ten entries with example questions and approved answers in English and Hindi. [prices.json](backend/prices.json) lists repair prices for two or three common problems of each appliance. All prices are made up.
 
-Retrieval first tries exact phrases and weighted word overlap, then semantic similarity. If there is no clear match, the agent says it doesn't know and passes the question to a human. Repair estimates are never in the list, so "How much will the repair cost?" always goes to a human. Groq may confirm that an entry answers the question, but only the approved wording is sent.
+Retrieval first tries exact phrases and weighted word overlap, then semantic similarity. If there is no clear match, the agent says it doesn't know and passes the question to a human. A price question that names a listed problem, such as "How much if the fridge is not cooling?", gets its price. "How much does it cost?" gets the inspection fee. "How much will the repair cost?" names no problem, so it goes to a human, as does a problem that isn't listed. These price questions use rules only. For the other entries, Groq may confirm that an entry answers the question, but only the approved wording is sent.
 
 Semantic search uses MiniLM sentence embeddings for English when the weights are on your machine. Otherwise, and for Hindi, it uses a small set of concept patterns. To download the weights once:
 

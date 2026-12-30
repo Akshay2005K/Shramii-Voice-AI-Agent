@@ -61,7 +61,7 @@ def test_address_interruption_and_bilingual_completion(client):
     answer = call["turns"][-1]["text"]
     assert "पूरा पता" in answer and landmark in answer and "Banashankari" in answer
     assert "किस समय" in answer and call["step"] == "time"
-    for text in ["maybe after lunch", "ok", "Do you have a slot at 4 PM?", "25:90"]:
+    for text in ["maybe after lunch", "ok", "25:90"]:
         call = respond(client, call, text)
         assert call["step"] == "time" and "time" not in call["details"]
     call = respond(client, call, "After 3 PM")

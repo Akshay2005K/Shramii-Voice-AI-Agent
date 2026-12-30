@@ -5,6 +5,7 @@ from math import log
 from pathlib import Path
 
 from .models import Language
+from .prices import price_answer
 from .semantic import semantic_scores
 
 
@@ -44,7 +45,9 @@ def score(query: set[str], alias: set[str]) -> float:
     return sum(WEIGHTS[t] for t in overlap) / sum(WEIGHTS.get(t, 1) for t in query | alias)
 
 
-def retrieve(text: str, language: Language, *, semantic=False) -> tuple[str, str] | None:
+def retrieve(text: str, language: Language, *, semantic=False, appliance: str | None = None) -> tuple[str, str] | None:
+    if price := price_answer(text, language, appliance):
+        return price
     value = " ".join(text.casefold().split())
     if re.search(r"repair (?:cost|price|charge)|cost of (?:the )?repair|warranty|refund|"
                  r"\b(?:parts?|fix(?:ed|ing)?|insurance|insured|discount|guarantee)\b|"
