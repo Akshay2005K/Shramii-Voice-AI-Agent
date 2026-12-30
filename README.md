@@ -15,7 +15,7 @@ Shramii calls customers of a home appliance repair service to confirm tomorrow's
 | 3 minute demo | [docs/Shramii-Demo.mp4](docs/Shramii-Demo.mp4) |
 | Notes for the 20-minute review | [docs/review.md](docs/review.md) |
 
-LangSmith traces, public and with fictional data: [successful booking](https://aws.smith.langchain.com/public/22778ee3-8bcf-42e6-bfaa-e10cf9a57516/r/8be3ad15-2387-4221-b3f7-29ed9bc7f7d2?start_time=2026-12-30T10%3A02%3A22.582355Z) and [failed booking, slot full](https://aws.smith.langchain.com/public/221b6407-e1fa-4227-8311-66bd009d3b2f/r/6512557c-e6a1-4e09-9e34-9bed2d54fc59?start_time=2026-12-30T10%3A02%3A25.031048Z).
+LangSmith traces, public and with fictional data: [successful booking](https://aws.smith.langchain.com/public/0631f71d-ccc2-488b-83f9-fa8bf51bb9e6/r/f025c634-6ba2-4154-becd-81f69d1730e5?start_time=2026-12-30T14%3A12%3A08.061968Z) and [failed booking, no slot suited the customer](https://aws.smith.langchain.com/public/ac38be75-6a64-44d0-98cb-9459d0a23a32/r/5fa33509-0703-48ff-95e8-b6bc72377186?start_time=2026-12-30T14%3A12%3A10.758583Z). The second shows `BookingFailed` on purpose.
 
 ## Setup
 
