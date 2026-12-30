@@ -1,6 +1,6 @@
 # Booking platform integration
 
-Proposed production boundary for a fictional repair service. The simulator runs locally and makes no calls. Dashed connections below require a booking adapter and a telephony provider.
+Proposed production boundary for a fictional repair service. The simulator runs locally and makes no calls. Dashed connections below require a booking adapter and a telephony provider. For demos, [backend/phone.py](../backend/phone.py) connects an Exotel test number to the call routes. It rings one allowed test number when an operator presses Call, and can answer calls from that number. It never dials the fictional customers.
 
 ```mermaid
 flowchart LR

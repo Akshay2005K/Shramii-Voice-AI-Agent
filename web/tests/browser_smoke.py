@@ -42,7 +42,7 @@ def check_voice(browser):
     page.goto(URL)
     # Start a fresh bilingual visit independent of the dashboard restart test.
     page.get_by_role("button", name="Meera Joshi", exact=False).click()
-    button(page, "Simulate call").click()
+    button(page, "Text").click()
     button(page, "Read replies aloud").click()
     page.wait_for_function("spoken.length >= 2")
     assert page.evaluate("spoken.slice(-2).map(item => item[0])") == ["en-IN", "hi-IN"]
@@ -67,7 +67,7 @@ def check_voice(browser):
     page.wait_for_function("released")
     assert len(uploads) == 1
     page.get_by_role("button", name="Divya Nair", exact=False).click()
-    button(page, "Simulate call").click()
+    button(page, "Text").click()
     send(page, "1")
     send(page, "Motor noise")
     expect(page.get_by_role("log")).to_contain_text("Which landmark")
@@ -91,7 +91,7 @@ def check_reviews(browser):
     page = browser.new_page(viewport={"width": 390, "height": 844})
     page.goto(URL)
     page.get_by_role("button", name="Sanjay Prasad", exact=False).click()
-    button(page, "Simulate call").click()
+    button(page, "Text").click()
     send(page, "human")
     expect(page.get_by_role("log")).to_contain_text("human review")
     button(page, "Close simulation").click()
@@ -118,6 +118,33 @@ def check_reviews(browser):
     page.close()
 
 
+def check_phone(browser):
+    """Play the phone program's part, so nobody is rung."""
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.goto(URL)
+    page.get_by_role("button", name="Sanjay Prasad", exact=False).click()
+    expect(button(page, "Call")).to_be_disabled()
+    expect(page.get_by_text("Start the phone program to use Call.")).to_be_visible()
+
+    def phone(route, **data):
+        response = page.request.post(URL + "api/phone/" + route, data=data)
+        assert response.ok
+        return response.json()
+
+    assert phone("next") == {"id": None}
+    expect(button(page, "Call")).to_be_enabled()
+    button(page, "Call").click()
+    expect(button(page, "Call")).to_be_disabled()
+    work = phone("next")
+    assert work["visit_id"] == "SR-1008"
+    phone("progress", id=work["id"], status="ringing")
+    expect(page.get_by_text("Ringing the customer…")).to_be_visible()
+    phone("progress", id=work["id"], status="failed", message="Exotel refused the call: KYC pending")
+    expect(page.get_by_text("KYC pending")).to_be_visible()
+    expect(button(page, "Text")).to_be_enabled()  # The visit itself hasn't changed.
+    page.close()
+
+
 def check_dashboard(browser):
     caller = browser.new_page()
     observer = browser.new_page(viewport={"width": 390, "height": 844})
@@ -125,7 +152,7 @@ def check_dashboard(browser):
         page.goto(URL)
         expect(page.get_by_text("Live updates", exact=True)).to_be_visible(timeout=15000)
 
-    button(caller, "Simulate call").click()
+    button(caller, "Text").click()
     send(caller, "Hindi mein baat kijiye")
     button(caller, "1 · पुष्टि करें").click()
     send(caller, "My washing machine is leaking")
@@ -138,11 +165,11 @@ def check_dashboard(browser):
     expect(caller.get_by_role("log")).to_contain_text("किस समय")
 
     caller.reload()
-    button(caller, "Resume simulation").click()
+    button(caller, "Resume text").click()
     expect(caller.get_by_role("log")).to_contain_text("My washing machine is leaking")
     send(caller, "After 3 PM")
     expect(caller.get_by_text("Simulation complete", exact=False)).to_be_visible()
-    button(observer, "Review simulation").click()
+    button(observer, "View text").click()
     expect(observer.get_by_role("log")).to_contain_text("After 3 PM")
     button(observer, "Restart").click()
     expect(caller.get_by_role("log")).not_to_contain_text("After 3 PM")
@@ -156,6 +183,7 @@ if __name__ == "__main__":
         try:
             check_dashboard(chromium)
             check_voice(chromium)
+            check_phone(chromium)
             check_reviews(chromium)
         finally:
             chromium.close()

@@ -16,7 +16,7 @@ FAULT = re.compile(
     r"|खराब|आवाज़|आवाज|नहीं (?:चल|कर|हो)|लीक", re.I)
 CORRECTION = re.compile(r"^(?:actually|correction|instead|make it|change (?:it|the time) to|बल्कि)[,: ]+", re.I)
 SEPARATOR = re.compile(
-    r"[,;।\n]+|(?<=[a-z])\.\s+|\s+(?:and|aur|और)\s+"
+    r"[,;।\n]+|(?<=[a-z])(?<!\d [ap]\.m)(?<!\d[ap]\.m)\.\s+|\s+(?:and|aur|और)\s+"
     r"|\s+(?=(?:near|opposite|behind|beside|next to|I prefer|between)\s+)"
     r"|\s+(?=(?:at|after|before|from|by)\s+\d)"
     r"|\s+(?=\d{1,2}\s*(?:am|pm|baje|बजे))", re.I)

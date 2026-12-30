@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from .calls import call_routes
 from .access import OperatorAccess, deployment
+from .phone_calls import phone_routes
 from .reviews import MemoryReviews
 from .speech import transcribe
 from .scheduling import Board
@@ -146,6 +147,7 @@ def create_app(storage=None) -> FastAPI:
 
     app.post("/api/speech/transcribe")(transcribe)
     app.include_router(call_routes(origins, visits_by_id, calls, blocked, lambda: db, reviews, board))
+    app.include_router(phone_routes(visits_by_id, calls, blocked))
     return app
 
 

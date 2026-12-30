@@ -203,6 +203,13 @@ def test_multi_detail_rules(client, text):
     assert "16:00" in call["turns"][-1]["text"]
 
 
+@pytest.mark.parametrize("text", ["4 p.m. to 6 p.m.", "4p.m. to 6p.m.", "Near Metro gate. 4 p.m. to 6 p.m."])
+def test_time_range_with_dots(client, text):
+    call = conversation(client, "1", "Motor noise", "Near Metro gate", text)
+    assert call["step"] == "done" and not call["handoff"]
+    assert "16:00" in call["turns"][-1]["text"]
+
+
 def test_correction_and_faq(client):
     call = conversation(client, "1", "Near the park", "Actually, near Metro gate", "4 PM",
                         "What is the inspection fee?")
@@ -270,6 +277,61 @@ def test_model_transport(monkeypatch):
         call = conversation(session, "1", "Broken fan")
         assert call["understanding"] == "fallback"
         assert call["details"] == {"problem": "Broken fan"}
+
+
+def groq_says(monkeypatch, *answers):
+    """Replace Groq with fixed answers, one per reply that reaches it."""
+    from backend import calls
+    from backend.understanding import ConversationalTurn, Provider
+    from langchain_core.runnables import RunnableLambda
+
+    script = iter(answers)
+    empty = dict(intent="details", language="English", problem=None, landmark=None, time=None)
+    chain = RunnableLambda(lambda _: ConversationalTurn(**{**empty, **next(script)}))
+    monkeypatch.setattr(calls, "build_provider", lambda: Provider("Groq", chain, chain, 1))
+
+
+@pytest.mark.parametrize("problem,landmark,heard,time", [
+    ("The water is not coming.", "Near Gandhi Bazar.", "Near Gandhi Bazar.", "4 PM to 6 PM"),
+    ("The water is not coming", "Near Gandhi Bazar", "Gandhi Bazar", "4 p.m. to 6 p.m."),
+])
+def test_repeated_details_are_ignored(monkeypatch, caplog, problem, landmark, heard, time):
+    """Groq's real answers: it repeats earlier details with each new one."""
+    groq_says(monkeypatch, dict(problem=problem),
+              dict(problem=problem, landmark=heard, acknowledgement="Thanks, I've noted [landmark]."),
+              dict(problem=problem, landmark=landmark, time=time))
+    with TestClient(create_app("memory")) as session:
+        call = conversation(session, "3", problem)
+        assert call["provider"] == "Groq"
+        call = conversation(session, landmark)
+        assert call["provider"] == "Groq" and call["turns"][-1]["text"].startswith("Thanks, I've noted ")
+        assert call["details"] == {"problem": "The water is not coming", "landmark": heard.rstrip(".")}
+        call = conversation(session, time)
+        assert call["provider"] == "Groq" and call["step"] == "done" and not call["handoff"]
+        assert call["details"]["problem"] == "The water is not coming" and call["details"]["landmark"] == heard.rstrip(".")
+        assert "16:00" in call["turns"][-1]["text"]
+    assert "didn't say" not in caplog.text
+
+
+@pytest.mark.parametrize("answer,reply,understanding,details", [
+    # A repeat alone adds nothing, so the rules read the reply.
+    (dict(problem="Motor noise"), "Metro gate", "fallback", {"problem": "Motor noise", "landmark": "Metro gate"}),
+    # An invented time is dropped and logged. The good landmark stays.
+    (dict(landmark="metro gate", time="5 PM"), "Metro gate", "model", {"problem": "Motor noise", "landmark": "Metro gate"}),
+])
+def test_only_the_customers_words_are_kept(monkeypatch, caplog, answer, reply, understanding, details):
+    groq_says(monkeypatch, dict(problem="Motor noise"), answer)
+    with TestClient(create_app("memory")) as session:
+        call = conversation(session, "3", "Motor noise", reply)
+    assert call["understanding"] == understanding and call["details"] == details and call["step"] == "time"
+    assert ("gave a time the customer didn't say" in caplog.text) == ("time" in answer)
+
+
+def test_repeat_does_not_hide_a_request_for_a_person(monkeypatch):
+    groq_says(monkeypatch, dict(problem="Motor noise"), dict(intent="human", problem="Motor noise"))
+    with TestClient(create_app("memory")) as session:
+        call = conversation(session, "3", "Motor noise", "Put me through to your manager's desk")
+    assert call["handoff"] and call["details"] == {"problem": "Motor noise"}
 
 
 @pytest.mark.parametrize("failure,delay", [(429, 90), (503, 90), (401, 300), ("timeout", 15)])

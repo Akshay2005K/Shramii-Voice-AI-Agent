@@ -1,6 +1,6 @@
 # Shramii · Voice AI Agent
 
-Shramii calls customers of a home appliance repair service to confirm tomorrow's visit, collects the repair details in Hindi or English, and builds the technician schedule. It is a text and browser voice simulation with fictional data. It places no phone calls.
+Shramii calls customers of a home appliance repair service to confirm tomorrow's visit, collects the repair details in Hindi or English, and builds the technician schedule. It is a text and browser voice simulation with fictional data. An [optional phone line](#optional-phone-line) places and answers real test calls through Exotel.
 
 | Brief | Where to look |
 | --- | --- |
@@ -33,7 +33,7 @@ npm.cmd run dev
 
 On Linux or macOS, activate the virtual environment and use `python3`, `cp` and `npm`.
 
-Open the **Local** URL that Vite prints, normally [localhost:5173](http://localhost:5173). Select a visit and click **Simulate call**. This mode keeps everything in memory and needs no keys or databases. If port 8000 is taken, the launcher picks a free port and forwards to it.
+Open the **Local** URL that Vite prints, normally [localhost:5173](http://localhost:5173). Select a visit and click **Text** to hold the conversation on screen. **Call** needs the [optional phone line](#optional-phone-line). This mode keeps everything in memory and needs no keys or databases. If port 8000 is taken, the launcher picks a free port and forwards to it.
 
 On later runs, set `$env:PYTHON` again and run `npm.cmd run dev` from `web`.
 
@@ -160,7 +160,38 @@ The upload makes one booking that succeeds at 4 PM and one that fails because 11
 
 ## Browser voice
 
-In **Simulate call**, choose **Record with Groq**, speak, then **Finish & transcribe**. Groq Whisper returns text that you can edit before pressing **Send**. Recordings stop after 20 seconds and are not saved. **Read replies aloud** uses the browser's voices. Speech needs a Groq key.
+In the **Text** window, choose **Record with Groq**, speak, then **Finish & transcribe**. Groq Whisper returns text that you can edit before pressing **Send**. Recordings stop after 20 seconds and are not saved. **Read replies aloud** uses the browser's voices. Speech needs a Groq key.
+
+## Optional phone line
+
+The **Call** button makes Shramii ring the customer and hold the same conversation by phone. The rest of the app works without it. The customers are fictional, so [backend/phone.py](backend/phone.py) only ever rings the one number in `PHONE_ALLOWED_CALLER`.
+
+1. Install [ngrok](https://ngrok.com/download/windows) and add its free authtoken.
+2. In `backend/.env`, set these. Never share them.
+
+   | Setting | Where to find it |
+   | --- | --- |
+   | `GROQ_API_KEY` | Groq console. It turns speech into text. |
+   | `PHONE_ALLOWED_CALLER` | Your own phone number. A trial account can only ring numbers listed under Settings > Whitelist Numbers in Exotel. |
+   | `EXOTEL_API_KEY`, `EXOTEL_API_TOKEN`, `EXOTEL_SID` | Exotel, Settings > API Settings |
+   | `EXOTEL_NUMBER` | Your Exotel number |
+   | `EXOTEL_FLOW_ID` | The ID of the flow from step 4, under App Bazaar > My Apps |
+   | `PHONE_LINK_SECRET` | The program prints this line on its first run. Saving it keeps the link the same. |
+
+3. Start the app, then run this in a second window from the repository root:
+
+   ```powershell
+   python -m backend.phone
+   ```
+
+4. In Exotel's App Bazaar, make a flow with **Voicebot**, then **Hangup**. Paste the printed `wss://` URL into Voicebot and save.
+5. Select an English-speaking customer and click **Call**. Answer your phone, press 1, 2 or 3 for the menu, then speak the problem, landmark and time after each beep. Shramii reads the time back, and 1 accepts it.
+
+If Call is disabled, the reason is written below it. A busy or unanswered phone opens the **No answer** follow-up. If Exotel refuses the call, its reason is shown and the visit stays unchanged. A call restarts an unfinished text conversation once the customer answers.
+
+You can also assign the Exotel number to the flow and ring it yourself. Those calls are about Sanjay Prasad (SR-1008), or the visit given with `--visit`. Use `--app` if the app isn't on port 8000.
+
+Exotel streams the call audio through ngrok. Groq Whisper turns each reply into text, the existing `/api/calls` routes answer it, and the built-in Windows voice reads the answer in English. If a reply is silent or unclear, Shramii asks again. Hanging up early, or three failed tries in a row, sends **No answer**. Only the phone program is public, behind a secret address, and it refuses other callers. Audio is not saved.
 
 ## API
 
@@ -176,6 +207,8 @@ Interactive documentation is at [127.0.0.1:8000/docs](http://127.0.0.1:8000/docs
 | POST | `/api/calls/respond` | Send a reply with the current `version` |
 | GET, POST | `/api/reviews` | List, claim, release or resolve cases |
 | POST | `/api/speech/transcribe?language=en` | Transcribe audio |
+| GET | `/api/phone/{visit_id}` | Whether this visit can be called, and the call's progress |
+| POST | `/api/phone/call` | Ask the phone program to ring the customer |
 | WebSocket | `/api/ws/calls/{visit_id}`, `/api/ws/roster` | Live updates |
 
 A reply with an old `version` returns 409, so two open tabs cannot overwrite each other. An unknown visit returns 404 and an invalid request returns 422.
@@ -183,6 +216,6 @@ A reply with an old `version` returns 409, so two open tabs cannot overwrite eac
 ## Limits
 
 - It handles one day of visits, with one API worker.
-- No customer is contacted. An offered waiting-list slot is provisional until that customer confirms.
+- No customer is contacted. The optional phone line only calls, and only answers, one allowed number. An offered waiting-list slot is provisional until that customer confirms.
 - Closing the browser mid-call does not flag the visit. Use **No answer** to record that the customer dropped off.
 - The default mode has no sign-in, so keep it on localhost. [Operations and staging](docs/operations.md) covers the separate staff deployment with sign-in.

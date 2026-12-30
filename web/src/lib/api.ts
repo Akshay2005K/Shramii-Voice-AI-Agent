@@ -52,6 +52,13 @@ export type Call = {
   suggested_hour?: number | null
 }
 
+/** `reason` says why Call is disabled. `status` and `message` describe this visit's latest phone call. */
+export type PhoneState = {
+  reason: string
+  status: "" | "waiting" | "ringing" | "answered" | "ended" | "no_answer" | "failed"
+  message: string
+}
+
 export class ApiError extends Error {
   status: number
 
@@ -106,6 +113,8 @@ export function simulatorApi(origin: string) {
       request<Call>("calls/start", { visit_id, restart_version }),
     respond: (call: Call, text: string) =>
       request<Call>("calls/respond", { visit_id: call.visit_id, version: call.version, text }),
+    phone: (id: string) => request<PhoneState>("phone/" + encodeURIComponent(id)),
+    ring: (visit_id: string) => request<PhoneState>("phone/call", { visit_id }),
     watch: (id: string) => watch("calls/" + encodeURIComponent(id)),
     watchRoster: () => watch("roster"),
   }

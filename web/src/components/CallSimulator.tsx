@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react"
-import { AudioLines, Languages, MessageCircle, RotateCcw, Send, X } from "lucide-react"
+import { AudioLines, Languages, MessageCircle, Phone, RotateCcw, Send, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useCall } from "@/lib/useCall"
+import { usePhone } from "@/lib/usePhone"
 import { Transcript } from "./Transcript"
 import { VoiceControls } from "./VoiceControls"
 import { cn } from "@/lib/utils"
@@ -20,6 +21,7 @@ export function CallSimulator({ visit, roster }: { visit: Visit, roster: Roster 
   const [draft, setDraft] = useState("")
   const [open, setOpen] = useState(false)
   const { call, live, pending, error, unavailable, submit } = useCall(visit.id)
+  const { phone, error: phoneError, ring } = usePhone(visit.id, roster.demo)
   const complete = call?.step === "cancelled" || call?.step === "done"
 
   function scrollToReply() {
@@ -58,20 +60,32 @@ export function CallSimulator({ visit, roster }: { visit: Visit, roster: Roster 
         <span className={cn("size-2 rounded-full", live ? "bg-emerald-500" : "bg-amber-500")} />
         {live ? "Live updates" : unavailable ? "Reconnecting to server" : "Connecting live updates"}
         {call.provider && <span>· {call.provider}</span>}
-        {call.understanding === "fallback" && <span>· AI unavailable, using rules</span>}
+        {call.understanding === "fallback" && <span>· AI answer not used, using rules</span>}
       </div>
       {error && !session && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <Button className="w-full py-3" disabled={pending} onClick={async () => {
-        if (!session && !(await submit("start"))) return
-        dialog.current?.showModal()
-        setOpen(true)
-        scrollToReply()
-        input.current?.focus()
-      }}>
-        <MessageCircle size={17} aria-hidden />
-        {roster.demo ? (complete ? "Review simulation" : session ? "Resume simulation" : "Simulate call")
-          : (complete ? "View transcript" : session ? "Resume visit" : "Open visit")}
-      </Button>
+      <div className="flex gap-3">
+        <Button className="flex-1 py-3" disabled={pending} onClick={async () => {
+          if (!session && !(await submit("start"))) return
+          dialog.current?.showModal()
+          setOpen(true)
+          scrollToReply()
+          input.current?.focus()
+        }}>
+          <MessageCircle size={17} aria-hidden />
+          {roster.demo ? (complete ? "View text" : session ? "Resume text" : "Text")
+            : (complete ? "View transcript" : session ? "Resume visit" : "Open visit")}
+        </Button>
+        {roster.demo && (
+          <Button className="flex-1 py-3" disabled={!phone || !!phone.reason} aria-describedby="phone-note" onClick={ring}>
+            <Phone size={17} aria-hidden /> Call
+          </Button>
+        )}
+      </div>
+      {roster.demo && (
+        <p id="phone-note" role="status" className={cn("text-xs", phone?.status === "failed" ? "text-red-700" : "text-slate-600")}>
+          {phoneError || phone?.message || phone?.reason || (phone ? "Call rings the customer's phone." : "Checking the phone program…")}
+        </p>
+      )}
 
       <dialog ref={dialog} aria-labelledby="call-title" className="call-dialog" onClose={() => setOpen(false)}>
         <div className="flex max-h-[90dvh] flex-col">
@@ -95,7 +109,7 @@ export function CallSimulator({ visit, roster }: { visit: Visit, roster: Roster 
           </div>
           {(call.provider || call.understanding === "fallback") && (
             <p className="px-5 py-1 text-xs text-slate-600">
-              {call.provider ? `Reply interpreted by ${call.provider}` : "AI unavailable · Using rules"}
+              {call.provider ? `Reply interpreted by ${call.provider}` : "AI answer not used · Using rules"}
             </p>
           )}
           {call.faq_source && <p className="px-5 py-1 text-xs text-indigo-700">Service FAQ · {call.faq_source}</p>}

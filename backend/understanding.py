@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
@@ -119,6 +120,13 @@ async def invoke(provider: Provider, chain: Runnable, payload: dict):
     return None
 
 
+def own_words(value: str, reply: str) -> str | None:
+    """Find the value in the reply, ignoring case, dots and spacing. Returns the customer's wording."""
+    letters = re.sub(r"[\s.]", "", value)
+    match = letters and re.search(r"(?<!\w)" + r"[\s.]*".join(map(re.escape, letters)) + r"(?!\w)", reply, re.I)
+    return match[0] if match else None
+
+
 async def interpret(provider: Provider, call: Call, text: str) -> tuple[Interpretation | None, str | None]:
     context = {"step": call.step, "choice": call.choice, "details": call.details,
                "language": call.language, "prompt": call.turns[-1].text,
@@ -126,7 +134,13 @@ async def interpret(provider: Provider, call: Call, text: str) -> tuple[Interpre
     result = await invoke(provider, provider.chain, {"context": context, "reply": text})
     if not isinstance(result, Interpretation):
         return None, None
-    for field in (result.problem, result.landmark, result.time):
-        if field is not None and (not field.strip() or field not in text):
-            return None, None
-    return result, provider.name
+    # Keep only the customer's own words. The model often repeats details it saw in the context.
+    given = {k: v for k in ("problem", "landmark", "time") if (v := getattr(result, k))}
+    fields = {k: own_words(given.get(k, ""), text) for k in ("problem", "landmark", "time")}
+    earlier = "\n".join([*call.details.values(), *(t.text for t in call.turns if t.role == "customer")])
+    invented = [k for k, v in given.items() if not fields[k] and not own_words(v, earlier)]
+    if invented:
+        logger.warning("%s gave a %s the customer didn't say. Ignored.", provider.name, " and ".join(invented))
+    if not any(fields.values()) and (invented or given and result.intent == "details"):
+        return None, None
+    return result.model_copy(update=fields), provider.name
