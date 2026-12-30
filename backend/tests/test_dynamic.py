@@ -89,8 +89,27 @@ def test_mixed_retrieval_rejects_ambiguous_scores(monkeypatch):
     assert retrieve("What about an appointment?", "English", semantic=True) is None
 
 
-def test_unlisted_cancellation_fee_is_not_the_inspection_charge():
-    assert retrieve("Is there a fee to cancel a visit?", "English", semantic=True) is None
+def test_cancellation_fee_is_not_the_inspection_charge():
+    source, answer = retrieve("Is there a fee to cancel a visit?", "English", semantic=True)
+    assert source == "cancellation" and "199" not in answer
+
+
+@pytest.mark.parametrize("question,topic", [
+    ("What are your working hours?", "hours"), ("Which areas do you cover?", "areas"),
+    ("How long will the repair take?", "duration"), ("How much is AC service?", "ac_service"),
+    ("What does water purifier servicing cost?", "purifier_service"),
+    ("रद्द करने के कितने पैसे लगेंगे", "cancellation"),
+])
+def test_price_list_entries(question, topic):
+    assert retrieve(question, "English", semantic=True)[0] == topic
+
+
+@pytest.mark.parametrize("text", [
+    "How much to fix my AC?", "How much does a new compressor cost?", "How much for washing machine service?",
+    "Do you give refunds if I cancel?", "AC service needed", "Near the service area office",
+])
+def test_unlisted_prices_and_plain_replies_do_not_match(text):
+    assert retrieve(text, "English", semantic=True) is None
 
 
 def test_groq_acknowledgement_uses_only_saved_fields(monkeypatch):

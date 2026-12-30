@@ -1,59 +1,114 @@
 # Shramii · Voice AI Agent
 
-An Agentic AI confirming next-day appliance repairs. The simulator uses fictional customers only. It must never place real calls.
+Shramii calls customers of a home appliance repair service to confirm tomorrow's visit, collects the repair details in Hindi or English, and builds the technician schedule. It is a text and browser voice simulation with fictional data. It places no phone calls.
 
-## Run the call queue
+| Brief | Where to look |
+| --- | --- |
+| Calling, detail and decision agents | [backend/agent.py](backend/agent.py), [flow diagram](docs/flow.md) |
+| Scheduling rules | [backend/scheduling.py](backend/scheduling.py) |
+| Model calls, prompts and structured output | [backend/understanding.py](backend/understanding.py) |
+| FAQ and price list for RAG | [backend/faq.json](backend/faq.json), [backend/faq.py](backend/faq.py), [backend/semantic.py](backend/semantic.py) |
+| PostgreSQL schema and schedule query | [backend/migrations/001_visits.sql](backend/migrations/001_visits.sql), [backend/queries/tomorrow.sql](backend/queries/tomorrow.sql) |
+| Integration design | [docs/integration.md](docs/integration.md) |
+| Results for the 8 test cases | [docs/results.md](docs/results.md) |
+| 10 JSONL training samples | [docs/training.jsonl](docs/training.jsonl) |
+| 3 minute demo | [docs/Shramii-Demo.mp4](docs/Shramii-Demo.mp4) |
+| Notes for the 20-minute review | [docs/review.md](docs/review.md) |
 
-Use Python 3.10 or 3.11 and Node.js 22.12 or later in the 22.x series. For a fresh Windows checkout, run these commands in PowerShell from the repository root.
+LangSmith traces, public and with fictional data: [successful booking](https://aws.smith.langchain.com/public/22778ee3-8bcf-42e6-bfaa-e10cf9a57516/r/8be3ad15-2387-4221-b3f7-29ed9bc7f7d2?start_time=2026-12-30T10%3A02%3A22.582355Z) and [failed booking, slot full](https://aws.smith.langchain.com/public/221b6407-e1fa-4227-8311-66bd009d3b2f/r/6512557c-e6a1-4e09-9e34-9bed2d54fc59?start_time=2026-12-30T10%3A02%3A25.031048Z).
+
+## Setup
+
+You need Python 3.10 or 3.11 and Node.js 22.12 or later in the 22.x series. Run this in PowerShell from the repository root.
 
 ```powershell
 python -m venv .venv
 $env:PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path
 & $env:PYTHON -m pip install -r backend/requirements-dev.txt
-& $env:PYTHON -m pytest -q backend/tests
+Copy-Item backend/.env.example backend/.env
 cd web
 npm.cmd ci
-npm.cmd test
-npm.cmd run test:integration
-npm.cmd run build
 npm.cmd run dev
 ```
 
-On later runs set `PYTHON` to the virtual environment interpreter again or activate the environment, then run `npm run dev` from `web`. On Linux or macOS, activate the virtual environment and use `python3` and `npm`.
+On Linux or macOS, activate the virtual environment and use `python3`, `cp` and `npm`.
 
-The development command starts FastAPI on 127.0.0.1:8000 when available. If another process owns port 8000, FastAPI reserves a free local port and Vite forwards HTTP and WebSocket traffic to it automatically. Use the **API docs** and **Local** URLs printed by this run. An older tab may be connected to a different session.
+Open the **Local** URL that Vite prints, normally [localhost:5173](http://localhost:5173). Select a visit and click **Simulate call**. This mode keeps everything in memory and needs no keys or databases. If port 8000 is taken, the launcher picks a free port and forwards to it.
 
-Open the local URL printed by Vite, normally [localhost:5173](http://localhost:5173). Search by name, appliance, booking ID or area, select a visit and click **Simulate call**. The simulator supports typing and optional Groq transcription and browser playback with LangGraph, model interpretation and database storage. It makes no phone calls.
+On later runs, set `$env:PYTHON` again and run `npm.cmd run dev` from `web`.
 
-To run separately, start `python -m uvicorn backend.main:app --reload` from the repository root and `npm run dev:web` from `web` in a second terminal. Set `SHRAMII_API_TARGET` in that terminal if the API is on a different port. Optional backend settings are in `backend/.env.example`. Copy it to `backend/.env` to customize the browser origin allowlist or log level. No keys are required.
+### Optional keys
 
-## Phase 3 database mode
+Add these to `backend/.env`, which Git ignores, then restart.
 
-Start Docker Desktop with Linux containers. After installing the dependencies above, run `npm run dev:db` from `web`. This starts PostgreSQL and MongoDB, waits for both health checks, then starts FastAPI and Vite. Check `/api/health` on the Vite URL for `"storage":"database"`. Ctrl+C stops the app. Run `docker compose stop` at the repository root to stop the databases. Named volumes preserve the data. The default `npm run dev` still uses memory unless SHRAMII_STORAGE is set to database.
+| Setting | Purpose |
+| --- | --- |
+| `GROQ_API_KEY` | Groq interprets free text and transcribes speech. Without it, local rules handle every text reply. |
+| `LANGSMITH_API_KEY` | Needed only to upload the two traces. |
+| `LANGSMITH_WORKSPACE_ID`, `LANGSMITH_ENDPOINT` | Set these if LangSmith returns 403. Use the workspace UUID from **Settings → General**, and the regional endpoint if you are outside the default US region. |
 
-Use only fictional data on a trusted local machine. The Compose services bind to localhost, PostgreSQL uses demo credentials and MongoDB has no authentication. Use dedicated empty databases for custom connection URLs in `backend/.env`. Migrations and demo seeding run automatically on first use.
+### PostgreSQL and MongoDB
 
-### Where the data goes
+Start Docker Desktop, then run `npm.cmd run dev:db` from `web`. It starts both databases, creates the tables, adds the mock data and starts the app. `/api/health` should show `"storage":"database"`. Ctrl+C stops the app, and `docker compose stop` stops the databases. The data stays in Docker volumes.
 
-- **PostgreSQL** keeps customers, explicit language preferences, opt-outs, visits, responses, escalations, the waiting list and schedule in related tables. Transactions protect call versions and the unique technician/date/hour constraint rejects double bookings. The [schema](backend/migrations/001_visits.sql) permits disjoint two-hour slots starting at 09, 11, 14 and 16.
-- **MongoDB** stores a versioned document per call update. Turns, extracted fields and decisions can vary by conversation. PostgreSQL saves the live snapshot and pending document together. The app retries delivery every five seconds and on startup. Stable document IDs make retries safe. Both databases must be reachable at startup.
+On each start, this command moves the untouched mock day to tomorrow in Bengaluru. Set `$env:SHRAMII_ROLL_DEMO_DATE='0'` to keep fixed dates. Use fictional data only, because the local databases use demo credentials.
 
-The first migration seeds ten visits for the next Bengaluru calendar day, three technicians and four additional waiting customers. On startup, `npm run dev:db` advances a stale single-day mock schedule to tomorrow in Bengaluru. It keeps IDs, times, cancellations, opt-outs and conversation history. The migration cascades date changes to reservations. Mixed-day or unknown visit sets are left alone. To preserve fixed dates set `$env:SHRAMII_ROLL_DEMO_DATE='0'` in PowerShell before launch. The reservations are provisional. Cancelling releases a slot. Restarting the conversation preserves history and does not undo cancellation or opt-out. The scheduling policy below applies to new replies.
+## The agents
 
-To inspect [tomorrow's schedule by technician](backend/queries/tomorrow.sql) from PowerShell at the repository root, run the following command. Restart the demo launcher after midnight to advance the service day before running the query.
+Each customer reply runs the LangGraph graph once. The saved call is the state between replies.
+
+1. **Calling agent** (`calling`) handles 1 to confirm, 2 to cancel and 3 to reschedule. Every reply is saved, including no answer and a wrong key.
+2. **Detail agent** (`details`) collects the problem, landmark and time in any order, as structured JSON. It asks only for what is missing.
+3. **Decision agent** (`decision`) runs when the details are complete or the visit is cancelled. It assigns a technician and slot, offers a freed slot to the first waiting customer, and gives a one-line reason. If no slot fits, it routes to a human.
+
+Other nodes understand the reply, answer FAQ questions, ask for clarification and hand off to a human.
+
+- **Safety and consent use rules, not the model.** Burning smells, fire, shocks and "do not call me" are matched before any model call.
+- **The model never books.** Groq (`openai/gpt-oss-20b`, through LangChain) only extracts the intent and details. Each extracted detail must appear in the customer's own words. If Groq fails or is rate limited, local rules handle the same reply.
+- **"Confirmed" means the slot is held.** After 1, the agent asks for the details first. **No answer** at any step ends the call and creates a follow-up for a human.
+- **Five unclear replies** to a question also go to a human.
+
+A human reviewer opens **Reviews**, claims the case, reads the transcript and records a resolution. This does not change the booking or lift an opt-out.
+
+### Scheduling rules
+
+There are three technicians and four two-hour windows, starting at 09:00, 11:00, 14:00 and 16:00 IST. The ten starting reservations are provisional until the customer completes the call. A reschedule must move to a different start time. An exact time must match a window start, and a range must contain a whole window. For other times the agent offers the nearest open window and waits for a yes.
+
+The decision agent makes a plan without changing anything. Saving applies it only if the slot and waiting list are still the same. If another call got there first, the graph decides again on fresh data.
+
+### FAQ and price list
+
+[faq.json](backend/faq.json) holds ten entries with example questions and approved answers in English and Hindi. All prices are made up.
+
+Retrieval first tries exact phrases and weighted word overlap, then semantic similarity. If there is no clear match, the agent says it doesn't know and passes the question to a human. Repair estimates are never in the list, so "How much will the repair cost?" always goes to a human. Groq may confirm that an entry answers the question, but only the approved wording is sent.
+
+Semantic search uses MiniLM sentence embeddings for English when the weights are on your machine. Otherwise, and for Hindi, it uses a small set of concept patterns. To download the weights once:
+
+```powershell
+python -c "from huggingface_hub import snapshot_download; snapshot_download('sentence-transformers/all-MiniLM-L6-v2', allow_patterns=['tokenizer.json','model.safetensors'])"
+```
+
+## Why two databases
+
+- **PostgreSQL** holds customers, visits, technicians, the waiting list, call responses and the schedule. These records have fixed fields and depend on each other, so they need relations, constraints and transactions. A unique constraint on technician, date and hour means the same slot cannot be booked twice, even if two calls finish together.
+- **MongoDB** holds call transcripts, extracted JSON and agent decision logs. Each conversation has a different length and different fields, and is read as one document, so a flexible document fits better than many tables.
+
+PostgreSQL saves the call and a pending MongoDB document in one transaction. The app delivers the document within about five seconds and retries if MongoDB is down.
+
+Tomorrow's schedule by technician, from the repository root:
 
 ```powershell
 Get-Content backend/queries/tomorrow.sql | docker compose exec -T postgres psql -U shramii -d shramii
 ```
 
-On a fresh database, start SR-1001 and enter `Hindi mein baat kijiye`, `1`, `Motor noise`, then `human`. The last message creates a human review case. The separate command `do not call me again` records an opt-out and blocks future calls. These are explicit simulator commands. To inspect the full document and find all handoff events, open `docker compose exec mongo mongosh shramii` and run the queries below after the next delivery cycle.
+For MongoDB, start SR-1001 on a fresh database and enter `Hindi mein baat kijiye`, `1`, `Motor noise`, then `human`. Then open `docker compose exec mongo mongosh shramii`:
 
 ```js
+// One saved document
 db.call_events.findOne({ _id: "SR-1001:5" })
+// Cases sent to a human
 db.call_events.find({ human_handoff: true }, { visit_id: 1, decision: 1, extracted: 1 })
 ```
-
-The saved document includes these fields, alongside the complete transcript.
 
 ```json
 {
@@ -66,154 +121,68 @@ The saved document includes these fields, alongside the complete transcript.
 }
 ```
 
-## Phase 4 conversation agent
+## Test cases
 
-After upgrading from Phase 3, install the updated Python dependencies once using the interpreter that runs FastAPI. From the project root with the virtual environment active, run `python -m pip install -r backend/requirements-dev.txt`. Start the full stack with `npm.cmd --prefix web run dev:db` or use `npm.cmd --prefix web run dev` for memory mode.
+Try these in the simulator. Restart `npm.cmd run dev` for a fresh board. The visit is Divya Nair (SR-1003), who has the 9 AM slot.
 
-Each reply runs through [the graph](backend/agent.py). The calling node handles booking decisions. The detail node collects missing fields. The decision node routes unclear replies to clarification or review. Urgent issues and opt-outs go directly to handoff. Each accepted reply creates one versioned snapshot. Review cases appear at `/api/escalations`. Memory mode loses cases and opt-outs on backend restart. No external reviewer is contacted.
-
-Set `GROQ_API_KEY` in the ignored `backend/.env` and restart the server. A local key overrides a machine key. An explicitly empty process variable disables Groq for offline tests. Run `python -m backend.check_providers` from the root to check Groq and simulate its cooldown.
-
-Menu digits, language switches and explicit safety commands use local rules. For other replies Groq (`openai/gpt-oss-20b`) gets one attempt of up to 7 seconds. If it fails or is unavailable, local rules handle the same reply. HTTP 429 pauses Groq for Retry-After or 60 seconds by default. Network and server errors pause it for at least 15 seconds. The next eligible reply after cooldown automatically uses Groq again.
-
-Use fictional data only. Groq may receive the current reply, the last five conversation turns, language, step, choice and collected details. It can generate a short acknowledgement in the same structured extraction request. The server validates the wording and substitutes verified fields. It controls the next question and all booking decisions. Keep keys out of Git.
-
-Try these scenarios on separate visits or restart between them.
-
-- Select English, press 1 and type `Actually, I will not be home`. The agent switches to rescheduling and keeps any existing problem and landmark.
-- Press 1 and send `Motor noise, near Metro gate, after 3 PM`. Groq extracts structured fields from the reply. When Groq is unavailable, local rules recognize common symptoms, landmarks and times, including several details in one message. The scheduler keeps constraints such as “after” even if the model returns only the clock time. Check `details`, `provider` and `understanding` on the call endpoint.
-- Try `Near Metro gate`, then `4 PM`, then `What is the inspection fee?`. The agent answers from the FAQ and asks only for the missing appliance problem. Say `Actually, 2 PM` to correct the preference before giving the problem. Once all three details are present the server checks the schedule immediately. Use mock details only.
-- Choose **No answer** at the opening prompt or send `There is a burning smell` to see a review reason. Five unclear attempts at a question also trigger review. An explicit `do not call me again` blocks restart for that customer.
-
-## Phase 5 FAQ and demo prices
-
-The [hybrid retriever](backend/semantic.py) uses local sentence embeddings for less obvious English questions. It ranks the closest FAQ examples by cosine similarity plus 0.25 times lexical overlap. A semantic score below 0.72 or a winning margin below 0.09 causes abstention. Explicit matches use a faster lexical path. Hindi and installations without model weights use compact bilingual concept vectors. These cover fewer paraphrases than a pretrained model.
-
-To enable English MiniLM on a fresh machine, run the command below once after installing requirements. It downloads only the tokenizer and model weights to the Hugging Face cache. The app uses local NumPy inference and never downloads weights during calls. An existing cache works automatically. You can also point `SHRAMII_MINILM_DIR` at the folder containing both files.
-
-```powershell
-python -c "from huggingface_hub import snapshot_download; snapshot_download('sentence-transformers/all-MiniLM-L6-v2', allow_patterns=['tokenizer.json','model.safetensors'])"
-```
-
-The [fictional catalogue](backend/faq.py) covers inspection (₹199, excluding parts and repairs), free rescheduling, payment methods and slot enquiries. The graph retrieves English or Hindi answers using phrases and an inverse document frequency weighted overlap score. Ambiguous matches go to review. LangChain sends the selected policy and the question to Groq. The agent accepts a verbatim answer or routes an explicit abstention to review. An invalid rewrite or unavailable provider falls back to the catalogue. The pending question resumes after an answer. The latest call snapshot records the matching topic in `faq_source`. The same retrieval index works offline. It does not generate new prices or confirm available slots.
-
-Try `How much is the inspection fee?` while entering a landmark. Then try `How much will the repair cost?` to see a human review case for an unknown estimate.
-
-## Phase 6 scheduling
-
-Try Sanjay Prasad on a fresh board. Select Confirm, describe the problem, then enter `Near Jayadeva Hospital, you can come at 1pm`. The agent keeps the landmark and offers the nearest two-hour window, preferring the current booking on a tie. Rescheduling excludes the current window. An offer does not reserve capacity. Accept with Yes or choose a time directly. Declining or interrupting expires the offer. The scheduler validates capacity again before committing.
-
-Choose **View schedule** for three technicians, four two-hour windows each, and the waiting list. Click a name to open the associated call. The queue and schedule share one WebSocket subscription. They fetch the latest data on connection, after reconnecting and when the server reports a change. Idle dashboards do not poll. Cancelled visits remain in the queue for transcript review.
-
-The simulator starts with ten provisional reservations. The [scheduler](backend/scheduling.py) prefers the existing technician and fits a complete window within the requested interval. Exact times must match a start at 09:00, 11:00, 14:00 or 16:00 IST. A reschedule requires a different start. The time picker disables full slots and marks the current reservation. Unsupported intervals prompt clarification. A spoken or typed request for a full slot leaves the reservation unchanged and opens a review with any alternatives shown in the reply. A successful move or cancellation offers the freed window to the first eligible waiting customer, provisionally. The customer must still confirm. No one is contacted.
-
-PostgreSQL serializes scheduling decisions with a transaction advisory lock and enforces a unique technician, service date and hour. A transaction writes the booking, waiting list, response, snapshot and pending MongoDB event together. Memory mode uses the same scheduling policy for one process. Successful confirmation or cancellation clears obsolete booking reviews, while the MongoDB history remains available. Urgent cases still require review. Use a fresh memory run to replay these examples.
-
-| Scenario | Example replies | Expected result |
+| Case | Replies | Result |
 | --- | --- | --- |
-| Invalid key | 7 | Repeat menu and retain the input |
-| Missed call | Choose **No answer** | Review for follow-up |
-| Change of plans | 1, Actually I will not be home | Switch to rescheduling |
-| Vague time | Come sometime after lunch, maybe | Ask for a specific time |
-| Full window | Divya Nair, 3, Fan noise, Metro gate, 11 AM | Keep 9 AM and request review |
-| Urgent problem | Burning smell | Immediate review |
-| Unknown estimate | How much will the repair cost? | Review without quoting a price |
-| Opt-out | Do not call me again | Block further calls to the customer |
+| 1. Wrong key | 7 | Repeats the menu and saves the input |
+| 2. No answer | **No answer** | Human follow-up |
+| 3. Change of plan | 1, Actually, I will not be home | Switches to rescheduling |
+| 4. Vague time | 3, Motor noise, Metro gate, Come sometime after lunch, maybe | Asks for a specific slot |
+| 5. Full slot | 3, Motor noise, Metro gate, 11 AM | Keeps 9 AM, lists open slots, human review |
+| 6. Burning smell | There is a burning smell from the appliance | Urgent human review |
+| 7. Unknown cost | How much will the repair cost? | Quotes no price, human review |
+| 8. Opt-out | Do not call me again | Blocks further calls |
 
-For a successful move, use Divya on a fresh board with the same replies and **After 3 PM**. The 16:00 window becomes confirmed and Neha Jain receives the 09:00 vacancy. The waiting list drops from four to three.
+For a successful move, use the case 5 replies with **4 PM**. Divya is confirmed for 16:00 and Neha Jain is offered the free 9 AM slot.
 
-## Phase 7 browser voice
-
-Open **Simulate call** on localhost. Choose English or Hindi, then select **Record with Groq**. Allow microphone access and wait for **Speak now**. Use fictional details. Choose **Finish & transcribe** to send audio to FastAPI and Groq Whisper, or **Cancel** to discard it. Upload starts automatically after 20 seconds. The server accepts up to 2 MiB and does not save audio. Review or edit the transcript before pressing **Send**. You can always type instead.
-
-**Read replies aloud** uses browser voices in the conversation language. **Mute replies** stops playback. Closing the dialog stops recording and playback.
-
-Groq uses Whisper Large V3 for landmarks and Turbo for other steps. Only the language and current question type accompany the audio. The server adds a short, fixed vocabulary for landmarks or appliance parts. Review place names before sending.
-
-## Phase 8 evaluation and submission
-
-- [Three-minute narrated demo](docs/Shramii-Demo.mp4) includes the running dashboard, in-memory API results and database query examples.
-- [Agent flow](docs/flow.md) and [booking platform integration design](docs/integration.md)
-- [Eight case results](docs/results.md) and [ten bilingual JSONL examples](docs/training.jsonl)
-- [Database schema](backend/migrations/001_visits.sql) and [schedule query](backend/queries/tomorrow.sql). See Phase 3 for the MongoDB queries.
-
-From the repository root, with the development dependencies installed, run
+Run the checks from the repository root:
 
 ```powershell
+python -m pytest -q backend/tests
 python -m backend.evaluate --write
-python -m backend.trace_demo
 ```
 
-The first command regenerates the results and validates the examples against the interpretation schema. The second rehearses two mock bookings locally. Neither command needs a paid model or database.
+The second command replays all 8 cases, rewrites [docs/results.md](docs/results.md) and checks the JSONL samples against the extraction schema. For the web app, run `npm.cmd test`, `npm.cmd run test:integration` and `npm.cmd run build` from `web`.
 
-### LangSmith traces
-
-Add `LANGSMITH_API_KEY` to the ignored `backend/.env` file. Optionally set `LANGSMITH_PROJECT` (default `shramii-demo`). Use a key with permission to write and read traces. The command checks project access before uploading the two fictional demo runs and prints workspace URLs after verifying the recorded outcomes.
-
-For an HTTP 403, check that the token belongs to the intended organization. In **Settings → General**, copy the workspace ID into `LANGSMITH_WORKSPACE_ID` in `backend/.env`. Use the UUID, not the display name. If your workspace is outside the default US region, set `LANGSMITH_ENDPOINT` to its regional API endpoint. Rerun the command from the project root.
+## LangSmith traces
 
 ```powershell
-python -m backend.trace_demo --upload
+python -m backend.trace_demo            # local rehearsal, no keys, nothing uploaded
+python -m backend.trace_demo --upload   # needs the Groq and LangSmith keys
 ```
 
-The 4 PM reschedule succeeds and promotes SR-2001. The 11 AM attempt hits a full slot. The evaluation wrapper raises `BookingFailed` to mark the unsuccessful booking in LangSmith. The application handles that case as a normal human handoff. Review both traces before sharing them through LangSmith with the evaluator. Workspace URLs may require authentication.
+The upload makes one booking that succeeds at 4 PM and one that fails because 11 AM is full, both with Groq interpreting the details. It prints a private link for each. The app treats a full slot as a normal handoff. The script raises `BookingFailed` so the run shows as failed in LangSmith. Check both traces, then make them public in LangSmith to share them.
 
-## Phase 9 verification
+`python -m backend.trace_demo --groq` runs one live booking through the full API instead.
 
-- [Successful booking in LangSmith](https://aws.smith.langchain.com/public/64776ef6-6fc1-4fad-9011-bb8e02de64f4/r) and [full-slot failure](https://aws.smith.langchain.com/public/0d6b1ed2-328b-45f0-9da3-d318f5c54cab/r). These two links are public and contain fictional data.
-- For a separate live model check, run `python -m backend.trace_demo --groq`. Add `--upload` to send the trace to your own LangSmith workspace. The check uses an isolated FastAPI app and verifies Groq participation, the 4 PM reservation and waitlist promotion. It consumes API quota. New runs are private by default.
-- [Three-minute demo](docs/Shramii-Demo.mp4) shows the speech sample at 0:24, LangSmith outcomes at 2:28, the PostgreSQL schema and results at 2:36, and a MongoDB document and handoff query at 2:48. The voice sample uses a synthetic microphone. Database results come from a separate seeded run.
-- [Technical review guide](docs/review.md) covers a 20-minute walkthrough and the system's limits.
+## Browser voice
 
-## Try a bilingual conversation
+In **Simulate call**, choose **Record with Groq**, speak, then **Finish & transcribe**. Groq Whisper returns text that you can edit before pressing **Send**. Recordings stop after 20 seconds and are not saved. **Read replies aloud** uses the browser's voices. Speech needs a Groq key.
 
-1. Select **Aditi Rao** or **Meera Joshi**. Their bookings have no saved language, so the greeting asks in both languages. Arjun Sharma starts in Hindi and Divya Nair starts in English.
-2. Type `Hindi mein baat kijiye` or choose **हिंदी**. Once the menu appears, use 1 to confirm, 2 to cancel or 3 to reschedule. The digits are reserved for booking decisions.
-3. After confirming, type `My washing machine is leaking`. The agent asks for a landmark in English.
-4. Choose **हिंदी** or type `हिंदी में बात कीजिए`. The agent repeats the landmark question in Hindi and keeps the existing problem and confirmation.
-5. Reply `मेट्रो स्टेशन के पास`, then `After 3 PM`. The simulation finishes in English.
+## API
 
-The detector uses Devanagari and common English and Romanized Hindi words. Short names, digits and mixed replies may be ambiguous. When uncertain, the simulator keeps the current language or repeats the bilingual greeting. The language buttons allow an explicit switch at any active step.
-
-Each visit has one active transcript. Open the same visit in a second tab to see live updates. Refreshing the page preserves saved turns while the backend runs. **Restart** clears one visit for all viewers. Restarting Python clears sessions only in memory mode. Use a single worker and only fictional data on localhost. This demo has no authentication or real booking writes.
-
-## API walkthrough
-
-Use [Swagger UI](http://127.0.0.1:8000/docs) to send requests or inspect [OpenAPI](http://127.0.0.1:8000/openapi.json). React sends writes over HTTP and subscribes to read-only WebSocket snapshots of the selected visit. Vite forwards both through `/api`.
+Interactive documentation is at [127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) while the app runs.
 
 | Method | Route | Result |
 | --- | --- | --- |
 | GET | `/api/health` | Service health and storage mode |
-| GET | `/api/customers` | Mock customers and saved preferences, including four waiting customers at startup |
-| GET | `/api/visits` | Mock visits including waiting list promotions |
-| POST | `/api/speech/transcribe?language=en` | Raw WebM, MP4, Ogg or WAV audio. Use hi for Hindi. Returns a draft. |
-| GET | `/api/technicians` | Three mock technicians |
-| GET | `/api/calls/{visit_id}` | Current call or a version-zero preview |
-| POST | `/api/calls/start` | Start or resume a call, or restart with `restart_version` |
-| POST | `/api/calls/respond` | Validate a reply and return the updated conversation |
-| WebSocket | `/api/ws/calls/{visit_id}` | Initial snapshot followed by updates for this visit |
-| WebSocket | `/api/ws/roster` | Sends `roster.refresh` on connection and after roster changes |
-| GET | `/api/schedule`, `/api/escalations` | Provisional and confirmed reservations, and review reasons |
-| GET | `/api/waitlist` | Waiting customers in priority order |
+| GET | `/api/customers`, `/api/visits`, `/api/technicians`, `/api/waitlist` | Mock data |
+| GET | `/api/schedule`, `/api/escalations` | Reservations and open human cases |
+| GET | `/api/calls/{visit_id}` | Current call |
+| POST | `/api/calls/start` | Start, resume, or restart with `restart_version` |
+| POST | `/api/calls/respond` | Send a reply with the current `version` |
+| GET, POST | `/api/reviews` | List, claim, release or resolve cases |
+| POST | `/api/speech/transcribe?language=en` | Transcribe audio |
+| WebSocket | `/api/ws/calls/{visit_id}`, `/api/ws/roster` | Live updates |
 
-For example, send `{"visit_id":"SR-1001"}` to the start endpoint. On a fresh server the version is 1. Send `{"visit_id":"SR-1001","version":1,"text":"Hindi"}` to the respond endpoint. Use the returned version for each subsequent reply. Sending `{"visit_id":"SR-1001","restart_version":2}` to start resets that call if version 2 is still current.
+A reply with an old `version` returns 409, so two open tabs cannot overwrite each other. An unknown visit returns 404 and an invalid request returns 422.
 
-An unknown visit returns 404. Blank replies, inputs longer than 500 characters and malformed requests return 422. A stale version or a reply to an inactive call returns 409. Reload the current state and review the question before retrying. Never automatically replay a customer response. Logs record visit ID, step and version without logging the reply.
+## Limits
 
-## Continuous integration and delivery
-
-GitHub Actions checks the Python API, queue filters, TypeScript build and the client connection through the Vite proxy. A separate persistence job uses disposable Compose volumes to verify recovery across restarts, handoffs, opt-outs, cancellation, double-booking protection and the database launcher. Only enable SHRAMII_TEST_COMPOSE=1 against fresh disposable Compose databases. The browser check uses Chrome and Playwright on the CI runner. A successful frontend build on main produces a downloadable web artifact retained for 14 days. Serving it requires a running API and a reverse proxy for HTTP and WebSockets. There is no automatic public deployment.
-
-## Delivery plan
-
-Each change should be independently reviewable. Run the checks for the affected component before committing. Preserve commits when merging a milestone.
-
-1. React, Vite, Tailwind CSS and shadcn/ui call queue.
-2. FastAPI, REST, WebSocket updates and client integration.
-3. PostgreSQL and MongoDB storage, waitlist data and double-booking protection.
-4. LangGraph conversation routing, optional LangChain interpretation and human review.
-5. Bilingual FAQ retrieval and grounded replies.
-6. Technician scheduling, review cases and waitlist promotion.
-7. Groq recording and spoken English and Hindi replies.
-8. LangSmith tracing, eight assignment cases, ten JSONL examples, diagrams and demo.
-9. Review resolution, date rollover, speech recovery, live model check and submission evidence.
+- It handles one day of visits, with one API worker.
+- No customer is contacted. An offered waiting-list slot is provisional until that customer confirms.
+- Closing the browser mid-call does not flag the visit. Use **No answer** to record that the customer dropped off.
+- The default mode has no sign-in, so keep it on localhost. [Operations and staging](docs/operations.md) covers the separate staff deployment with sign-in.

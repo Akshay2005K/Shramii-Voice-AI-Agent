@@ -1,0 +1,200 @@
+{
+  "inspection": {
+    "phrases": [
+      "visit cost",
+      "visit ka charge",
+      "checking charge",
+      "inspection price",
+      "inspection fee",
+      "inspection charge",
+      "visit fee",
+      "visiting charge",
+      "visit charge",
+      "service call fee",
+      "cost of inspection",
+      "inspection cost",
+      "जाँच शुल्क",
+      "विजिट चार्ज"
+    ],
+    "examples": [
+      "What do I owe for the technician to diagnose the fault?",
+      "Is there a fee just to look at the appliance?",
+      "What is the price of a home inspection?",
+      "जाँच करने के कितने पैसे लगेंगे"
+    ],
+    "english": "The inspection fee is ₹199. It excludes parts and repairs.",
+    "hindi": "जाँच शुल्क ₹199 है। इसमें पुर्ज़े और मरम्मत शामिल नहीं हैं।"
+  },
+  "rescheduling": {
+    "phrases": [
+      "rescheduling fee",
+      "reschedule fee",
+      "reschedule charge",
+      "reschedule cost",
+      "cost to reschedule",
+      "reschedule free",
+      "समय बदलने का शुल्क"
+    ],
+    "examples": [
+      "Is there a penalty for moving my appointment?",
+      "Does it cost extra to change my booking time?",
+      "Will I be charged to postpone the visit?",
+      "समय बदलने के कितने पैसे लगेंगे"
+    ],
+    "english": "Rescheduling is free. A new time depends on availability.",
+    "hindi": "समय बदलना मुफ़्त है। नया समय उपलब्धता पर निर्भर है।"
+  },
+  "payment": {
+    "phrases": [
+      "payment methods",
+      "how can i pay",
+      "how do i pay",
+      "pay by upi",
+      "pay with cash",
+      "accept cash",
+      "pay in cash",
+      "accept upi",
+      "upi se",
+      "भुगतान कैसे",
+      "यूपीआई से"
+    ],
+    "examples": [
+      "Which payment methods are accepted?",
+      "Can I settle the bill with cash?",
+      "How can I pay the technician?",
+      "Can I transfer the money using UPI?",
+      "Do you accept electronic payments?"
+    ],
+    "english": "We accept UPI or cash after the visit.",
+    "hindi": "विज़िट के बाद आप यूपीआई या नकद भुगतान कर सकते हैं।"
+  },
+  "slots": {
+    "phrases": [
+      "have a slot",
+      "slot available",
+      "available slots",
+      "time slots",
+      "slot milega",
+      "स्लॉट उपलब्ध"
+    ],
+    "examples": [
+      "What time windows can I choose?",
+      "Are there any openings for a visit?",
+      "Is a particular appointment slot available?",
+      "Are there any technician openings?"
+    ],
+    "english": "I can record a preferred time. Availability still needs confirmation.",
+    "hindi": "मैं आपकी पसंद का समय लिख सकता हूँ। उपलब्धता की पुष्टि बाकी है।"
+  },
+  "cancellation": {
+    "phrases": [
+      "cancellation fee",
+      "cancellation charge",
+      "cancel charge",
+      "cancel fee",
+      "fee to cancel",
+      "charge to cancel",
+      "charge for cancelling",
+      "रद्द करने का शुल्क"
+    ],
+    "examples": [
+      "Do I pay anything if I cancel the visit?",
+      "Is there a penalty for cancelling?",
+      "रद्द करने के कितने पैसे लगेंगे"
+    ],
+    "english": "Cancelling is free until the technician leaves for your home.",
+    "hindi": "टेक्नीशियन के निकलने से पहले विज़िट रद्द करना मुफ़्त है।",
+    "price_only": true
+  },
+  "hours": {
+    "phrases": [
+      "working hours",
+      "service hours",
+      "opening hours",
+      "what time do you open",
+      "what time do you close",
+      "kitne baje tak",
+      "कितने बजे तक"
+    ],
+    "examples": [
+      "Until what time do your technicians work?",
+      "When do you start and finish for the day?",
+      "टेक्नीशियन कितने बजे तक काम करते हैं"
+    ],
+    "english": "Technicians visit between 9 AM and 6 PM, in two-hour slots.",
+    "hindi": "टेक्नीशियन सुबह 9 से शाम 6 बजे के बीच दो घंटे के स्लॉट में आते हैं।"
+  },
+  "areas": {
+    "phrases": [
+      "which areas do you",
+      "areas do you cover",
+      "areas do you serve",
+      "service areas",
+      "areas covered",
+      "किन इलाकों",
+      "कौन से इलाके"
+    ],
+    "examples": [
+      "Do you send technicians to my part of the city?",
+      "Which parts of Bengaluru do you cover?",
+      "क्या आप मेरे इलाके में आते हैं"
+    ],
+    "english": "We serve homes in Bengaluru only.",
+    "hindi": "हम सिर्फ़ बेंगलुरु में घरों पर सेवा देते हैं।"
+  },
+  "duration": {
+    "phrases": [
+      "how long will it take",
+      "how long does it take",
+      "how long will the visit",
+      "how long does a visit",
+      "how long will the repair",
+      "kitna time lagega",
+      "कितना समय लगेगा"
+    ],
+    "examples": [
+      "How much time should I keep free for the technician?",
+      "Will the work be finished in one visit?",
+      "काम में कितना समय लगता है"
+    ],
+    "english": "Please keep the full two-hour slot free. The technician will tell you if the repair needs longer.",
+    "hindi": "कृपया पूरे दो घंटे का स्लॉट खाली रखें। ज़्यादा समय लगेगा तो टेक्नीशियन आपको बता देंगे।"
+  },
+  "ac_service": {
+    "phrases": [
+      "ac service price",
+      "ac service charge",
+      "ac service cost",
+      "ac servicing",
+      "price of ac service",
+      "cost of ac service",
+      "एसी सर्विस"
+    ],
+    "examples": [
+      "What do you charge for a routine air conditioner service?",
+      "How much is AC cleaning?",
+      "एसी सर्विस के कितने पैसे लगेंगे"
+    ],
+    "english": "A routine AC service is ₹599. It excludes gas refilling, parts and repairs.",
+    "hindi": "सामान्य एसी सर्विस ₹599 है। इसमें गैस भरना, पुर्ज़े और मरम्मत शामिल नहीं हैं।",
+    "price_only": true
+  },
+  "purifier_service": {
+    "phrases": [
+      "water purifier service price",
+      "water purifier service charge",
+      "water purifier service cost",
+      "purifier servicing",
+      "purifier service charge",
+      "प्यूरीफायर सर्विस"
+    ],
+    "examples": [
+      "What do you charge for a routine water purifier service?",
+      "How much is purifier cleaning?",
+      "प्यूरीफायर सर्विस के कितने पैसे लगेंगे"
+    ],
+    "english": "A routine water purifier service is ₹399. It excludes filters, parts and repairs.",
+    "hindi": "वॉटर प्यूरीफायर की सामान्य सर्विस ₹399 है। इसमें फ़िल्टर, पुर्ज़े और मरम्मत शामिल नहीं हैं।",
+    "price_only": true
+  }
+}

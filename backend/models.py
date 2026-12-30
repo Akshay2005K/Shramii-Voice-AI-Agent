@@ -39,6 +39,18 @@ class Assignment(BaseModel):
     finalized: bool = False
 
 
+class Plan(BaseModel):
+    """What the decision agent wants to do. Storage applies it only if the board is unchanged."""
+    visit_id: str
+    before: Assignment | None = None
+    after: Assignment | None = None
+    promoted: Visit | None = None
+    offered: Assignment | None = None
+    decision: str | None = None
+    handoff: str | None = None
+    reply: str | None = None
+
+
 class Escalation(BaseModel):
     visit_id: str
     reason: str

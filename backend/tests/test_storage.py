@@ -6,6 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
+from backend.models import Call
+from backend.scheduling import ScheduleChanged
 
 
 @pytest.mark.skipif(os.getenv("SHRAMII_TEST_COMPOSE") != "1", reason="requires disposable Compose project")
@@ -40,6 +42,16 @@ def test_database_roundtrip(monkeypatch):
         assert client.get("/api/calls/SR-1001").json() == saved
         assert client.get("/api/visits").json()[0]["language"] == "Hindi"
         assert client.get("/api/escalations").json() == [dict(**visit, reason="Human requested")]
+        review = client.get("/api/reviews").json()["reviews"][0]
+        claim = dict(**visit, revision=review["revision"], action="claimed")
+        client.post("/api/reviews", json=claim).raise_for_status()
+        assert client.post("/api/reviews", json=claim).status_code == 409
+        review = client.get("/api/reviews").json()["reviews"][0]
+        assert review["owner_id"] == "demo-operator"
+        client.post("/api/reviews", json=dict(**visit, revision=review["revision"], action="resolved",
+                                             note="Customer question handled")).raise_for_status()
+        assert not client.get("/api/escalations").json()
+        assert client.get("/api/reviews/SR-1001").json()[0]["note"] == "Customer question handled"
         assert client.post("/api/calls/respond", json=dict(**visit, version=2, text="2")).status_code == 409
         db = Storage()
         try:
@@ -81,6 +93,15 @@ def test_database_roundtrip(monkeypatch):
 
     db = Storage()
     try:
+        # A plan made on an old board must roll back completely.
+        plan = db.board().plan(Call(visit_id="SR-1006", language="English", source="Booking",
+                                    step="cancelled", choice="cancel", turns=[]))
+        with db.engine.begin() as conn:
+            db.schedule(conn, plan)
+        rows, waiting = db.rows("schedule"), db.rows("waitlist")
+        with pytest.raises(ScheduleChanged), db.engine.begin() as conn:
+            db.schedule(conn, plan)
+        assert (rows, waiting) == (db.rows("schedule"), db.rows("waitlist")) and len(rows) == 10
         with db.engine.begin() as conn:
             conn.exec_driver_sql("UPDATE visits SET service_date = CURRENT_DATE - 2")
         monkeypatch.setenv("SHRAMII_ROLL_DEMO_DATE", "1")

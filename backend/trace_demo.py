@@ -1,12 +1,13 @@
-"""Two deterministic booking attempts. Upload only with explicit --upload."""
+"""Two booking attempts, one successful and one failed. Upload only with explicit --upload.
+
+The local rehearsal uses rules. Uploaded runs use Groq, so the traces include model calls.
+"""
 import argparse
 import asyncio
 import os
-from pathlib import Path
 from uuid import uuid4
 
 import langsmith as ls
-from dotenv import load_dotenv
 from langsmith._exceptions import APIError, NotFoundError
 from langsmith.utils import LangSmithError, LangSmithNotFoundError
 
@@ -14,28 +15,58 @@ from .agent import build_agent
 from .data import VISITS
 from .dialogue import opening
 from .scheduling import Board
+from .understanding import build_provider, interpret
 
 
 class BookingFailed(Exception):
     """Raised only by this evaluation when the requested booking failed."""
 
 
-@ls.traceable(name="Attempt repair reschedule")
-async def attempt(requested_time: str):
-    visit = VISITS["SR-1003"]
-    call = opening(visit, version=1)
-    graph = build_agent(None)
-    for reply in ["3", "Motor noise", "Metro gate", requested_time]:
-        result = await graph.ainvoke({"visit": visit, "call": call, "text": reply})
-        call = result["call"]
-    board = Board.demo()
-    promoted = board.apply(call)
-    if call.handoff:
-        raise BookingFailed(call.handoff)
-    if not board.slots[visit.id].finalized:
-        raise RuntimeError("Reservation was not finalized")
-    return {"decision": call.decision, "details": call.details,
-            "hour": board.slots[visit.id].hour, "promoted": promoted.id if promoted else None}
+def booking(provider):
+    """Build the traced attempt. The provider stays out of the trace inputs because it holds the key."""
+    graph = build_agent(provider)
+
+    @ls.traceable(name="Attempt repair reschedule")
+    async def attempt(requested_time: str):
+        visit = VISITS["SR-1003"]
+        call = opening(visit, version=1)
+        board = Board.demo()
+        model_turns = 0
+        for reply in ["3", "Motor noise", "Metro gate", requested_time]:
+            result = await graph.ainvoke({"visit": visit, "call": call, "text": reply, "board": board})
+            call = result["call"]
+            model_turns += call.understanding == "model"
+        if provider and not model_turns:
+            raise RuntimeError("Groq did not interpret any reply")
+        plan = result["plan"]
+        if plan.handoff:
+            raise BookingFailed(plan.handoff)
+        board.commit(plan)
+        if not board.slots[visit.id].finalized:
+            raise RuntimeError("Reservation was not finalized")
+        return {"decision": call.decision, "details": call.details, "model_turns": model_turns,
+                "hour": board.slots[visit.id].hour, "promoted": plan.promoted.id if plan.promoted else None}
+
+    return attempt
+
+
+async def check_groq():
+    """Make one untraced call first, so a bad key never leaves a broken trace behind."""
+    provider = build_provider()
+    if provider is None:
+        raise SystemExit("Set GROQ_API_KEY in backend/.env. These runs should include model calls.")
+    with ls.tracing_context(enabled=False):
+        parsed, _ = await interpret(provider, opening(VISITS["SR-1003"], version=1), "Motor noise")
+    if parsed:
+        print("Groq key accepted.")
+        return provider
+    if provider.error in {401, 403}:
+        raise SystemExit(f"Groq rejected GROQ_API_KEY ({provider.error}). Create a key at "
+                         "https://console.groq.com/keys, save it in backend/.env and run this again. No traces sent.")
+    if provider.error == 429:
+        raise SystemExit("Groq's rate limit was reached (429). Wait a minute and run this again. No traces sent.")
+    raise SystemExit(f"Groq did not return a usable reply ({provider.error or 'unexpected format'}). "
+                     "Try again in a minute. No traces sent.")
 
 
 def connect(project):
@@ -107,8 +138,12 @@ async def live_booking():
 async def run(upload=False, groq=False):
     client = None
     project = os.getenv("LANGSMITH_PROJECT") or "shramii-demo"
+    provider = None
     if upload:
         client = connect(project)
+    if upload or groq:
+        provider = await check_groq()
+    attempt = booking(provider)
     ids = []
     with ls.tracing_context(enabled=upload, project_name=project, client=client, parent=False):
         if groq:
@@ -137,7 +172,7 @@ async def run(upload=False, groq=False):
 
 
 if __name__ == "__main__":
-    load_dotenv(Path(__file__).with_name(".env"))
+    from .main import env_path  # noqa: F401  Loads .env with the app's rules, so its Groq key wins.
     parser = argparse.ArgumentParser()
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--groq", action="store_true", help="Run one live Groq booking instead of the two rehearsals.")

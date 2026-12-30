@@ -9,12 +9,30 @@ export type Slot = {
   finalized: boolean
   reason: string
 }
+export type Review = {
+  visit_id: string
+  reason: string
+  owner_id: string | null
+  revision: number
+  opened_at: string
+}
+export type ReviewAction = "claimed" | "released" | "resolved"
+export type ReviewEvent = {
+  id: number
+  actor: string
+  action: ReviewAction | "opened" | "booking_updated"
+  reason: string
+  note: string | null
+  recorded_at: string
+}
 export type Roster = {
   visits: Visit[]
   slots: Slot[]
   technicians: { id: string, name: string }[]
   waiting: { position: number, customer: string, appliance: string }[]
-  reviews: { visit_id: string, reason: string }[]
+  reviews: Review[]
+  operator: string
+  demo: boolean
 }
 export type Call = {
   visit_id: string
@@ -72,13 +90,16 @@ export function simulatorApi(origin: string) {
 
   return {
     async roster(): Promise<Roster> {
-      const [visits, slots, technicians, waiting, reviews] = await Promise.all([
+      const [visits, slots, technicians, waiting, queue] = await Promise.all([
         request<Visit[]>("visits"), request<Slot[]>("schedule"),
         request<Roster["technicians"]>("technicians"), request<Roster["waiting"]>("waitlist"),
-        request<Roster["reviews"]>("escalations"),
+        request<Pick<Roster, "operator" | "reviews" | "demo">>("reviews"),
       ])
-      return { visits, slots, technicians, waiting, reviews }
+      return { visits, slots, technicians, waiting, ...queue }
     },
+    history: (id: string) => request<ReviewEvent[]>("reviews/" + encodeURIComponent(id)),
+    change: (review: Review, action: ReviewAction, note: string) =>
+      request("reviews", { visit_id: review.visit_id, revision: review.revision, action, note }),
     visits: () => request<Visit[]>("visits"),
     read: (id: string) => request<Call>("calls/" + encodeURIComponent(id)),
     start: (visit_id: string, restart_version?: number) =>

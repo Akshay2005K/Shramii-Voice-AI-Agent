@@ -40,6 +40,48 @@ def test_review(client, reply, reason):
         assert client.post("/api/calls/start", json={"visit_id": "SR-1003", "restart_version": 2}).status_code == 409
 
 
+@pytest.mark.parametrize("reply,reason", [
+    ("It smells of burning plastic", "Urgent appliance issue"),
+    ("It caught fire", "Urgent appliance issue"),
+    ("I got an electric shock from it", "Urgent appliance issue"),
+    ("फ्रिज से करंट लग रहा है", "Urgent appliance issue"),
+    ("machine mein aag lag gayi", "Urgent appliance issue"),
+    ("Don't call again", "Opt-out"), ("Remove my number", "Opt-out"),
+    ("मेरा नंबर हटा दो", "Opt-out"), ("dobara call mat karna", "Opt-out"),
+])
+def test_reworded_safety_and_opt_out(client, reply, reason):
+    call = conversation(client, "1", reply)
+    assert call["handoff"] == reason and call["details"] == {}
+
+
+@pytest.mark.parametrize("reply", ["Actually I wont be home", "I am not going to be home tomorrow",
+                                   "Nobody will be home", "मैं घर पर नहीं रहूँगा"])
+def test_reworded_absence(client, reply):
+    call = conversation(client, "1", reply)
+    assert call["choice"] == "reschedule" and call["details"] == {}
+
+
+@pytest.mark.parametrize("reply", ["The shock absorber is broken", "Don't call before 5, motor noise"])
+def test_similar_words_are_not_escalated(client, reply):
+    assert not conversation(client, "1", reply)["handoff"]
+
+
+def test_filler_is_not_a_problem(client):
+    call = conversation(client, "1", "hmm")
+    assert call["details"] == {} and call["clarification_count"] == 1
+
+
+def test_confirmation_waits_for_details(client):
+    call = conversation(client, "1")
+    assert "once I have a few details" in call["turns"][-1]["text"] and call["decision"] is None
+    dropped = conversation(client, "Motor noise", "[no answer]")
+    assert dropped["handoff"] == "Details incomplete" and dropped["details"] == {"problem": "Motor noise"}
+    assert client.get("/api/escalations").json() == [{"visit_id": "SR-1003", "reason": "Details incomplete"}]
+    client.post("/api/calls/start", json={"visit_id": "SR-1003", "restart_version": dropped["version"]})
+    assert conversation(client, "1", "Motor noise", "Metro gate", "9 AM")["decision"] == "Confirmed original slot"
+    assert client.get("/api/escalations").json() == []
+
+
 def test_power_issue_and_tomorrow_question(client):
     before = client.get("/api/schedule").json()
     note = "There is a power issue now"

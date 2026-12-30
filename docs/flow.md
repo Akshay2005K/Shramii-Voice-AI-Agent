@@ -2,6 +2,7 @@
 
 ```mermaid
 flowchart TD
+  classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#111
   A[Start or resume a mock visit] --> B{Saved language?}
   B -->|No| C[Offer English and Hindi]
   B -->|Yes| D[Play or display menu]
@@ -10,7 +11,7 @@ flowchart TD
   E --> F{Understand intent}
   F -->|Language switch| L[Repeat current prompt in selected language]
   L --> E
-  F -->|Wrong key or vague time| U{Five unclear replies?}
+  F -->|Wrong key or vague time| U{Clarify: five unclear replies?}
   U -->|No| Q[Ask for clarification]
   Q --> E
   U -->|Yes| H[Human review with reason]
@@ -19,26 +20,28 @@ flowchart TD
   R -->|Yes| S[Answer and resume question]
   S --> E
   R -->|No| H
-  F -->|Urgent, no answer or agent request| H
+  F -->|Urgent, no answer, call ended early or agent request| H
   F -->|Opt out| O[Block future calls]
   O --> H
-  F -->|Cancel| X[Release reservation]
-  F -->|Confirm or reschedule| G[Keep known details and update the visit choice]
-  G --> N
-  F -->|Details or corrections| M[Merge validated Groq fields and rule matches]
+  F -->|1, 2, 3 or a change of plan| G[Calling agent: record the choice]
+  G -->|Cancel| T
+  G -->|Confirm or reschedule| M
+  F -->|Details or corrections| M[Detail agent: merge validated Groq fields and rule matches]
   M --> N{What is missing?}
   N -->|Problem, landmark or time| P[Ask only for the next missing detail]
   P --> E
-  N -->|Complete| T{Matching slot?}
+  N -->|Complete| T{Decision agent: plan the schedule}
   N -->|Unsupported time| J[Offer closest eligible window when available]
   J --> E
-  T -->|No| H
-  T -->|Yes| V[Finalize technician and time]
-  V -->|Moved| X
-  V -->|Same slot| Z[Publish decision]
-  X --> Y[Offer vacancy to first eligible waiter if present]
-  Y --> Z
-  H --> Z
+  T -->|No matching slot| H
+  T -->|Same slot| V[Reply with the decision and reason]
+  T -->|Moved or cancelled| Y[Offer the vacancy to the first waiting customer]
+  Y --> V
+  V --> Z{Save: board unchanged?}
+  Z -->|Yes| W[Commit schedule and call together]
+  Z -->|No| F
+  H --> S2[Save call and open review]
+  class G,M,T agent
 ```
 
-Each reply runs the graph once. Explicit controls and urgent phrases use rules. Groq can extract structured details, with local rules on failure. The server checks the version and applies scheduling before publishing the final snapshot. The call channel updates on each save. The roster channel refreshes the queue and board on relevant changes.
+Each reply runs the graph once. Explicit controls and urgent phrases use rules. Groq can extract structured details, with local rules on failure. The three agents are shaded. The decision agent plans without changing the schedule, and saving commits the plan only if nothing changed in between. Otherwise the graph runs again on fresh data. The call channel updates on each save. The roster channel refreshes the queue and board on relevant changes.

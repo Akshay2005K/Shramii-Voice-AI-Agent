@@ -5,6 +5,7 @@ import time
 from .agent import build_agent
 from .data import VISITS
 from .dialogue import opening
+from .scheduling import Board
 from .main import env_path  # Load the same project key overrides as FastAPI.
 from .understanding import build_provider
 
@@ -18,7 +19,7 @@ async def check():
         call = opening(visit, version=1)
         started = time.monotonic()
         for reply in ("1", "Motor noise"):
-            state = await graph.ainvoke({"call": call, "visit": visit, "text": reply})
+            state = await graph.ainvoke({"call": call, "visit": visit, "text": reply, "board": Board.demo()})
             call = state["call"]
         print(f"Reply handled by {call.provider or call.understanding} in {time.monotonic()-started:.1f}s, next step: {call.step}")
         if call.version != 3 or call.step != "landmark" or not call.details.get("problem"):

@@ -1,4 +1,8 @@
-"""One graph run per customer reply. The versioned Call is the durable state."""
+"""One graph run per customer reply. The versioned Call is the durable state.
+
+Three agents share the graph: `calling` handles the 1, 2, 3 choice, `details` collects the
+problem, landmark and time, and `decision` builds the schedule. The other nodes support them.
+"""
 import asyncio
 import re
 from datetime import datetime, timedelta
@@ -7,11 +11,11 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from .dialogue import DIGITS, GREETING, PROMPTS, detect_language, has_time, question_answer
-from .models import Assignment, Call, Language, Turn, Visit
+from .models import Call, Language, Plan, Turn, Visit
 from .understanding import FAQAnswer, Interpretation, interpret, invoke
 from .faq import retrieve
 from .details import CORRECTION, extract
-from .scheduling import IST, nearest_window, preferred_windows
+from .scheduling import IST, Board, nearest_window, preferred_windows
 
 HANDOFF = {
     "unknown": ("Unanswered question", "I don't have that information. I've requested human review.",
@@ -27,13 +31,15 @@ HANDOFF = {
              "मेरे पास मरम्मत की कीमत नहीं है। मानव समीक्षा का अनुरोध किया गया है।"),
     "no_answer": ("No answer", "No answer recorded. Follow-up requested.",
                   "जवाब नहीं मिला। दोबारा संपर्क का अनुरोध दर्ज किया गया है।"),
+    "incomplete": ("Details incomplete", "The call ended before I had all the details. Follow-up requested.",
+                   "पूरी जानकारी मिलने से पहले कॉल खत्म हो गई। दोबारा संपर्क का अनुरोध दर्ज किया गया है।"),
 }
 
 
 class State(TypedDict, total=False):
     call: Call
-    reservation: Assignment | None
-    available: list[int]
+    board: Board
+    plan: Plan | None
     unsupported: str
     visit: Visit
     text: str
@@ -44,13 +50,31 @@ class State(TypedDict, total=False):
     previous: dict[str, str]
 
 
+# These run before any model call, so safety and consent never depend on Groq.
+OPT_OUT = re.compile(
+    r"\b(?:do not|don't|dont|never) (?:call|phone|ring|contact) (?:me|us)\b|\bstop (?:calling|phoning)\b"
+    r"|\b(?:do not|don't|dont|never|stop) call(?:ing)?(?: (?:here|this number))?(?: (?:again|any ?more|ever))*$"
+    r"|\b(?:remove|delete) (?:my|our|this) (?:phone )?number\b|\btake (?:me|my number) off\b"
+    r"|\b(?:call|phone) (?:mat|na) (?:karo|karna|karein|kare|kijiye)\b|\b(?:mera )?number hata"
+    r"|(?:कॉल|फोन|फ़ोन) (?:मत|न|ना) (?:करो|करना|करें|कीजिए)|नंबर हटा|^opt out$")
+URGENT = re.compile(
+    r"\bburning\b|\bburnt (?:smell|odou?r)|\bsmells? (?:like |of )?(?:something )?burnt\b"
+    r"|\b(?:sparks?|sparking|smoke|smoking|flames?)\b|\b(?:caught|catching|catches|on) fire\b"
+    r"|\belectric(?:al)? shocks?\b|\b(?:got|gets?|gave|gives?|giving|getting) (?:me |us )?(?:an? )?shocks?\b(?! absorber)"
+    r"|\belectrocut|\bjal(?:ne|i) ki (?:badbu|smell|boo)|\baag lag|\bdhua?an\b|\b(?:current|karant) (?:lag|maar)"
+    r"|जलने की (?:गंध|बदबू|बू)|आग लग|धुआँ|धुआं|चिंगारी|करंट (?:लग|मार)|बिजली का झटका")
+AWAY = re.compile(
+    r"\b(?:won't|wont|will not|can't|cant|cannot|not going to|not gonna|may not|might not) be (?:at |in )?(?:my )?home\b"
+    r"|\b(?:nobody|no one|no-one)(?: will| is going to|'ll)? be (?:at )?home\b|\bnot (?:at )?home tomorrow\b"
+    r"|\b(?:will|i'll|we'll|going to) be (?:away|out of (?:town|station))\b"
+    r"|\bghar (?:par |pe |mein )?(?:koi )?nahi|घर (?:पर|में) (?:कोई )?नहीं")
+
+
 def command(text: str) -> str | None:
     value = " ".join(text.casefold().replace("’", "'").translate(DIGITS).split()).strip(" .!?।")
-    if re.search(r"\b(?:do not|don't|never) call (?:me|us)\b|\bstop calling\b|"
-                 r"\bcall mat (?:karo|karna)\b|कॉल मत (?:करो|करना)|फोन मत करो", value) or value == "opt out":
+    if OPT_OUT.search(value):
         return "opt_out"
-    if re.search(r"burning (?:smell|odou?r)|smells? (?:like )?(?:burning|burnt)|\b(?:sparks?|sparking|smoke)\b|"
-                 r"jalne ki (?:badbu|smell)|जलने की (?:गंध|बदबू)|धुआँ|धुआं|चिंगारी", value):
+    if URGENT.search(value):
         return "urgent"
     if value in {"human", "human agent", "talk to a human", "इंसान से बात करनी है", "इंसान से बात करा दो"} or re.search(
         r"\b(?:speak|talk|connect me) (?:to|with) (?:a |an )?(?:person|human|agent)\b", value
@@ -58,9 +82,9 @@ def command(text: str) -> str | None:
         return "human"
     if value == "[no answer]":
         return "no_answer"
-    if re.search(r"\b(?:how much|repair cost|repair price|kitna kharcha)\b|कितना खर्च", value):
+    if re.search(r"\b(?:how much|repair cost|repair price|kitna kharcha|repair\b.*\bkitn[ai])\b|कितना खर्च", value):
         return "cost"
-    if re.search(r"\b(?:won't|will not|can't|cannot) be (?:at )?home\b|ghar (?:par |pe )?nahi|घर पर नहीं", value):
+    if AWAY.search(value):
         return "unavailable"
     for intent, pattern in (
         ("cancel", r"2|cancel(?: (?:my |the )?(?:booking|appointment|visit))?|cancel kar do|रद्द कर दो"),
@@ -114,7 +138,8 @@ def plausible_detail(field, value):
         return has_time(value)
     if TIME_ONLY.fullmatch(value) or not re.search(r"[^\W\d_]", value):
         return False
-    if re.fullmatch(r"(?:hello|thanks?|thank you|hi|okay|anything|whatever|nothing|tomorrow|"
+    if re.fullmatch(r"(?:hello|thanks?|thank you|hi|ok|okay|yes|yeah|no|anything|whatever|nothing|tomorrow|"
+                    r"h+m+|u+h+|u+m+|e+r+|a+h+|acc?hh?a|theek hai|ji|"
                     r"good (?:morning|evening)|ठीक है|नमस्ते)[.! ]*", value, re.I):
         return False
     if field == "problem":
@@ -147,6 +172,8 @@ def build_agent(provider):
         text = state["text"]
         language, request = detect_language(text)
         intent = command(text)
+        if intent == "no_answer" and call.choice:
+            intent = "incomplete"
         # Only an explicit reply to the immediately preceding offer can accept it.
         if call.suggested_hour is not None:
             if re.fullmatch(r"(?:yes(?: please)?|that works|keep it|haan|हाँ|हां|ठीक है)[.!। ]*", text, re.I):
@@ -206,11 +233,11 @@ def build_agent(provider):
         if intent == "question":
             return "faq"
         if intent in {"language", "unclear"} or not state["call"].language:
-            return "decision"
+            return "clarify"
         if state["call"].step == "menu" or intent in {"cancel", "reschedule", "unavailable"}:
             return "calling"
         if intent == "confirm" and not state.get("parsed"):
-            return "decision"
+            return "clarify"
         return "details"
 
     def calling(state: State):
@@ -270,9 +297,9 @@ def build_agent(provider):
         before = state["previous"]
         prefix = state.get("prefix", "")
         call.step = next((k for k in ("problem", "landmark", "time") if k not in call.details), "done")
-        slot = state.get("reservation")
+        slot = state["board"].slots.get(call.visit_id)
         if call.step == "time" and slot and state.get("unsupported"):
-            call.suggested_hour = nearest_window(state["unsupported"], state.get("available", []), slot.hour)
+            call.suggested_hour = nearest_window(state["unsupported"], state["board"].options(call), slot.hour)
         if call.details != before:
             call.clarification_count = 0
             changed = [k for k in call.details if call.details[k] != before.get(k)]
@@ -290,7 +317,7 @@ def build_agent(provider):
 
     def visit_question(state: State):
         call = state["call"]
-        slot = state.get("reservation")
+        slot = state["board"].slots.get(call.visit_id)
         hindi = call.language == "Hindi"
         note = tomorrow_question(state["text"])
         prefix = ""
@@ -338,6 +365,13 @@ def build_agent(provider):
         return {"intent": "unknown"}
 
     def decision(state: State):
+        """Assign the slot, fill any vacancy from the waiting list and give one reason."""
+        call = state["call"]
+        plan = state["board"].plan(call)
+        call.decision = plan.decision
+        return {"call": call, "plan": plan}
+
+    def clarify(state: State):
         call, intent = state["call"], state["intent"]
         prefix = state.get("prefix", "")
         if call.language and intent == "unclear":
@@ -348,6 +382,10 @@ def build_agent(provider):
 
     def handoff(state: State):
         call = state["call"]
+        plan = state.get("plan")
+        if plan:  # The decision agent could not place the visit.
+            call.handoff = plan.handoff
+            return {"call": call}
         reason, en, hi = HANDOFF[state["intent"]]
         call.handoff, call.step = reason, "done"
         return {"call": call, "prefix": hi if call.language == "Hindi" else en}
@@ -355,9 +393,12 @@ def build_agent(provider):
     def respond(state: State):
         call = state["call"]
         answer = state.get("prefix", "")
-        if call.suggested_hour is not None and not call.handoff:
+        plan = state.get("plan")
+        if plan and plan.reply:
+            answer = plan.reply
+        elif call.suggested_hour is not None and not call.handoff:
             hour = call.suggested_hour
-            current = hour == state["reservation"].hour
+            current = hour == state["board"].slots[call.visit_id].hour
             window = f"{hour:02}:00–{hour+2:02}:00 IST"
             landmark = call.details["landmark"]
             requested = state["unsupported"].strip(" .")
@@ -379,21 +420,27 @@ def build_agent(provider):
                            Turn(role="agent", text=answer, language=call.language)])
         return {"call": call}
 
+    def after_calling(state: State):
+        if state["intent"] == "unclear":
+            return "clarify"
+        return "decision" if state["call"].step == "cancelled" else "details"
+
     graph = StateGraph(State)
-    for node in (understand, calling, details, next_question, visit_question, faq, decision, handoff, respond):
+    for node in (understand, calling, details, next_question, visit_question, faq, clarify, decision, handoff, respond):
         graph.add_node(node)
     graph.add_edge(START, "understand")
-    graph.add_conditional_edges("understand", route, ["calling", "details", "visit_question", "faq", "decision", "handoff"])
+    graph.add_conditional_edges("understand", route, ["calling", "details", "visit_question", "faq", "clarify", "handoff"])
     graph.add_conditional_edges("visit_question", lambda s: "handoff" if s["intent"] == "unknown" else "respond",
                                 ["handoff", "respond"])
     graph.add_conditional_edges("faq", lambda s: "handoff" if s["intent"] == "unknown" else "respond",
                                 ["handoff", "respond"])
-    graph.add_conditional_edges("calling", lambda s: "details" if s["call"].choice and
-                                s["call"].step != "cancelled" and s["intent"] != "unclear" else "decision",
-                                ["details", "decision"])
+    graph.add_conditional_edges("calling", after_calling, ["details", "clarify", "decision"])
     graph.add_edge("details", "next_question")
-    graph.add_edge("next_question", "decision")
-    graph.add_conditional_edges("decision", lambda s: "handoff" if s["intent"] == "unclear" and
+    graph.add_conditional_edges("next_question", lambda s: "decision" if s["call"].step == "done" else "clarify",
+                                ["decision", "clarify"])
+    graph.add_conditional_edges("decision", lambda s: "handoff" if s["plan"].handoff else "respond",
+                                ["handoff", "respond"])
+    graph.add_conditional_edges("clarify", lambda s: "handoff" if s["intent"] == "unclear" and
                                 s["call"].clarification_count >= 5 else "respond", ["handoff", "respond"])
     graph.add_edge("handoff", "respond")
     graph.add_edge("respond", END)

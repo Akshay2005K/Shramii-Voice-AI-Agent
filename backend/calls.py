@@ -3,13 +3,14 @@ import logging
 from collections import defaultdict
 
 import anyio
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 
-from .agent import build_agent, tomorrow_question
+from .agent import build_agent
 from .understanding import build_provider
-from .dialogue import has_time, opening
-from .scheduling import BOOKING_REVIEWS, Board
-from .models import Assignment, Call, ReplyRequest, StartRequest, Visit
+from .dialogue import opening
+from .scheduling import BOOKING_REVIEWS, ScheduleChanged
+from .reviews import Change
+from .models import Call, ReplyRequest, StartRequest, Visit
 
 logger = logging.getLogger("uvicorn.error.shramii.calls")
 
@@ -30,7 +31,7 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
         if expected != call.version:
             raise HTTPException(409, "This call changed. Check the current question before replying.")
 
-    async def save(call: Call, reply=None) -> Call:
+    async def save(call: Call, actor: str, reply=None, plan=None) -> Call:
         visit = visits[call.visit_id]
         async with write_lock:
             check_version(current(call.visit_id), call.version - 1)
@@ -38,21 +39,23 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
                 raise HTTPException(409, "Customer opted out of calls.")
             db = database()
             if db:
-                if not await anyio.to_thread.run_sync(db.save, call, reply):
+                if not await anyio.to_thread.run_sync(db.save, call, reply, actor, plan):
                     calls.update(await anyio.to_thread.run_sync(db.snapshots))
                     raise HTTPException(409, "Call changed. Refresh and retry.")
                 if call.source == "Requested" or call.step in {"cancelled", "done"}:
                     rows = await anyio.to_thread.run_sync(db.rows, "visits")
                     visits.update({r["id"]: Visit.model_validate(r) for r in rows})
             else:
-                promoted = board.apply(call)
-                if promoted:
-                    visits[promoted.id] = promoted
+                if plan:
+                    board.commit(plan)
+                    if plan.promoted:
+                        visits[plan.promoted.id] = plan.promoted
                 if call.handoff:
-                    escalations[visit.id] = call.handoff
+                    escalations.record(visit.id, call.handoff, "opened")
                 elif call.decision:
-                    if escalations.get(visit.id) in BOOKING_REVIEWS:
-                        del escalations[visit.id]
+                    prior = escalations.open.get(visit.id)
+                    if prior and prior.reason in BOOKING_REVIEWS:
+                        escalations.record(visit.id, prior.reason, "booking_updated")
                     if visit.id in board.slots:
                         visits[visit.id] = visit.model_copy(update={"hour": board.slots[visit.id].hour})
             reason = call.handoff
@@ -67,42 +70,66 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
         logger.info("visit=%s version=%d step=%s", call.visit_id, call.version, call.step)
         return call
 
+    @router.get("/reviews")
+    def queue(request: Request):
+        db = database()
+        rows = db.rows("escalations") if db else list(escalations.open.values())
+        return {"operator": request.state.operator, "reviews": rows, "demo": request.state.demo}
+
+    @router.get("/reviews/{visit_id}")
+    def history(visit_id: str):
+        current(visit_id)
+        db = database()
+        if db:
+            return db.review_history(visit_id)
+        return [item for item in reversed(escalations.events) if item["visit_id"] == visit_id][:100]
+
+    @router.post("/reviews")
+    async def change_review(body: Change, request: Request):
+        async with write_lock:
+            db = database()
+            if db:
+                await anyio.to_thread.run_sync(db.change_review, body, request.state.operator)
+            else:
+                escalations.change(body, request.state.operator)
+        for event in roster_listeners:
+            event.set()
+        return {"ok": True}
+
     @router.get("/calls/{visit_id}")
     async def read_call(visit_id: str) -> Call:
         """Version zero previews a visit without initiating a call."""
         return current(visit_id)
 
     @router.post("/calls/start")
-    async def start(body: StartRequest) -> Call:
+    async def start(body: StartRequest, request: Request) -> Call:
         """Resume an existing session unless restarting a specific version."""
         call = current(body.visit_id)
         if body.restart_version is not None:
             check_version(call, body.restart_version)
         elif call.version:
             return call
-        return await save(opening(visits[body.visit_id], call.version + 1))
+        return await save(opening(visits[body.visit_id], call.version + 1), request.state.operator)
 
     @router.post("/calls/respond")
-    async def respond(body: ReplyRequest) -> Call:
+    async def respond(body: ReplyRequest, request: Request) -> Call:
         call = current(body.visit_id)
         if not call.version:
             raise HTTPException(409, "Start the call first.")
         check_version(call, body.version)
         if call.step in {"done", "cancelled"}:
             raise HTTPException(409, "Restart the completed call to reply.")
-        state = {"call": call, "text": body.text, "visit": visits[body.visit_id]}
-        if tomorrow_question(body.text) is not None or has_time(body.text) or call.suggested_hour:
-            db = database()
-            snapshot = board
-            if db:
-                rows = await anyio.to_thread.run_sync(db.rows, "schedule")
-                techs = await anyio.to_thread.run_sync(db.rows, "technicians")
-                snapshot = Board([Assignment.model_validate(row) for row in rows], [], [t["id"] for t in techs])
-            state["reservation"] = snapshot.slots.get(body.visit_id)
-            state["available"] = snapshot.options(call)
-        result = await agent.ainvoke(state)
-        updated = result["call"]
-        return await save(updated, body.text)
+        db = database()
+        for _ in range(3):
+            snapshot = await anyio.to_thread.run_sync(db.board) if db else board
+            result = await agent.ainvoke({"call": call, "text": body.text, "visit": visits[body.visit_id],
+                                          "board": snapshot})
+            try:
+                return await save(result["call"], request.state.operator, body.text, result.get("plan"))
+            except ScheduleChanged:
+                # Another call took the slot while this one was deciding. Decide again.
+                continue
+        raise HTTPException(409, "The schedule keeps changing. Try the reply again.")
 
     async def subscribe(socket: WebSocket, subscribers: set[asyncio.Event], snapshot):
         origin = socket.headers.get("origin")

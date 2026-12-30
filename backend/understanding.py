@@ -65,6 +65,7 @@ class Provider:
     faq_chain: Runnable
     timeout: float
     retry_at: float = 0
+    error: int | str | None = None  # Last failure, as an HTTP status or exception name.
 
 
 def build_provider() -> Provider | None:
@@ -106,6 +107,7 @@ async def invoke(provider: Provider, chain: Runnable, payload: dict):
         return await asyncio.wait_for(chain.ainvoke(payload), timeout=provider.timeout)
     except Exception as error:
         status = getattr(error, "status_code", None)
+        provider.error = status or type(error).__name__
         if status == 429:
             provider.retry_at = time.monotonic() + retry_delay(error, 60)
         elif status in {401, 403}:

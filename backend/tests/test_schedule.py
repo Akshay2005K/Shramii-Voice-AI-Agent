@@ -1,8 +1,13 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
-from backend.scheduling import preferred_windows
+from backend.agent import build_agent
+from backend.data import VISITS
+from backend.dialogue import opening
+from backend.scheduling import Board, ScheduleChanged, preferred_windows
 
 
 @pytest.fixture
@@ -96,3 +101,50 @@ def test_faq_grounding(monkeypatch):
         assert second["understanding"] == "fallback" and "₹199" in second["turns"][-1]["text"]
         assert "Free repair" not in second["turns"][-1]["text"]
         assert len(seen) == 2 and second["step"] == "problem"
+
+
+def decide(board, visit_id, *replies):
+    """Run the graph alone and return the decision agent's plan."""
+    graph = build_agent(None)
+    call = opening(VISITS[visit_id], version=1)
+    for reply in replies:
+        state = asyncio.run(graph.ainvoke({"visit": VISITS[visit_id], "call": call, "text": reply, "board": board}))
+        call = state["call"]
+    return state["plan"]
+
+
+def test_graph_decides_without_changing_the_board():
+    board = Board.demo()
+    before = dict(board.slots)
+    plan = decide(board, "SR-1003", "3", "Noise", "Metro", "4 PM")
+    assert plan.after.hour == 16 and plan.promoted.id == "SR-2001"
+    assert plan.decision == "Moved to preferred time. Slot offered to SR-2001"
+    assert board.slots == before and len(board.waiting) == 4
+    assert decide(board, "SR-1003", "3", "Noise", "Metro", "11 AM").handoff == "Requested slot full"
+
+
+def test_stale_plans_are_rejected():
+    board = Board.demo()
+    cancel = decide(board, "SR-1002", "2")
+    moves = [decide(board, visit, "3", "Noise", "Metro", "2 PM") for visit in ("SR-1003", "SR-1006")]
+    board.commit(moves[0])
+    after = dict(board.slots)
+    for stale in (moves[1], moves[0], cancel):
+        with pytest.raises(ScheduleChanged):
+            board.commit(stale)
+    assert board.slots == after and len(board.waiting) == 3
+
+
+def test_lost_race_decides_again(client, monkeypatch):
+    commit, seen = Board.commit, []
+
+    def lose_first(self, plan):
+        seen.append(plan)
+        if len(seen) == 1:
+            raise ScheduleChanged
+        commit(self, plan)
+
+    monkeypatch.setattr(Board, "commit", lose_first)
+    call = respond(client, "SR-1003", "2")
+    assert call["step"] == "cancelled" and len(call["turns"]) == 3 and len(seen) == 2
+    assert "SR-1003" not in slots(client)

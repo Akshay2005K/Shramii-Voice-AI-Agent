@@ -9,7 +9,8 @@ from pymongo.errors import PyMongoError
 from sqlalchemy import create_engine, text
 
 from .data import CUSTOMERS, TECHNICIANS, VISITS, WAITING
-from .models import Assignment, Call
+from .models import Assignment, Call, Plan
+from .reviews import Review, validate_change
 from .scheduling import BOOKING_REVIEWS, Board
 
 logger = logging.getLogger("uvicorn.error.shramii.storage")
@@ -55,11 +56,21 @@ class Storage:
         with self.engine.begin() as conn:
             conn.execute(text("SELECT pg_advisory_xact_lock(184032)"))
             conn.execute(text("CREATE TABLE IF NOT EXISTS migrations (name text PRIMARY KEY)"))
+            environment = os.getenv("SHRAMII_ENV", "demo")
+            conn.execute(text("""CREATE TABLE IF NOT EXISTS deployment_environment (
+                singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), mode text NOT NULL)"""))
+            recorded = conn.scalar(text("SELECT mode FROM deployment_environment"))
+            if recorded is None:
+                if environment == "production" and conn.scalar(text("SELECT count(*) FROM migrations")):
+                    raise RuntimeError("Production requires a dedicated empty database")
+                conn.execute(text("INSERT INTO deployment_environment(mode) VALUES (:mode)"), {"mode": environment})
+            elif recorded != environment:
+                raise RuntimeError("Database belongs to a different deployment environment")
             for path in sorted(Path(__file__).with_name("migrations").glob("*.sql")):
                 if conn.scalar(text("SELECT 1 FROM migrations WHERE name=:name"), {"name": path.name}):
                     continue
                 conn.exec_driver_sql(path.read_text(encoding="utf-8"))
-                if path.name == "001_visits.sql":
+                if path.name == "001_visits.sql" and os.getenv("SHRAMII_ENV", "demo") == "demo":
                     seed(conn)
                 conn.execute(text("INSERT INTO migrations VALUES (:name)"), {"name": path.name})
             if os.getenv("SHRAMII_ROLL_DEMO_DATE") == "1":
@@ -93,41 +104,90 @@ class Storage:
             return {row.visit_id: Call.model_validate(row.snapshot)
                     for row in conn.execute(text("SELECT visit_id,snapshot FROM call_sessions"))}
 
+    def readiness(self):
+        with self.engine.connect() as conn:
+            pending = conn.scalar(text("SELECT count(*) FROM mongo_outbox"))
+        self.mongo.admin.command("ping")
+        return pending
+
+    def review_history(self, visit_id):
+        with self.engine.connect() as conn:
+            return [dict(row) for row in conn.execute(text(
+                "SELECT * FROM review_events WHERE visit_id=:id ORDER BY id DESC LIMIT 100"
+            ), {"id": visit_id}).mappings()]
+
     @staticmethod
-    def schedule(conn, call):
+    def record_review(conn, visit_id, reason, action, actor="system", note=None):
+        args = dict(id=visit_id, reason=reason, actor=actor, action=action, note=note)
+        args["revision"] = conn.scalar(text("""INSERT INTO review_events(visit_id,actor,action,reason,note)
+            VALUES (:id,:actor,:action,:reason,:note) RETURNING id"""), args)
+        if action == "opened":
+            conn.execute(text("""INSERT INTO escalations(visit_id,reason,revision) VALUES (:id,:reason,:revision)
+                ON CONFLICT (visit_id) DO UPDATE SET reason=:reason, revision=:revision,
+                opened_at=now(), owner_id=NULL"""), args)
+        elif action in {"resolved", "booking_updated"}:
+            conn.execute(text("DELETE FROM escalations WHERE visit_id=:id"), args)
+        else:
+            args["owner"] = actor if action == "claimed" else None
+            conn.execute(text("UPDATE escalations SET revision=:revision,owner_id=:owner WHERE visit_id=:id"), args)
+
+    def change_review(self, change, actor):
+        with self.engine.begin() as conn:
+            row = conn.execute(text("SELECT * FROM escalations WHERE visit_id=:id FOR UPDATE"),
+                               {"id": change.visit_id}).mappings().first()
+            validate_change(Review.model_validate(row) if row else None, change, actor)
+            self.record_review(conn, change.visit_id, row["reason"], change.action, actor, change.note.strip() or None)
+
+    def board(self):
+        """Read-only copy of the current board for the graph's decision agent."""
+        with self.engine.connect() as conn:
+            return self.read_board(conn)
+
+    @staticmethod
+    def read_board(conn, lock=""):
+        rows = [Assignment.model_validate(dict(r)) for r in conn.execute(text(QUERIES["schedule"])).mappings()]
+        waiting = [dict(r) for r in conn.execute(text(QUERIES["waitlist"] + lock)).mappings()]
+        techs = [r.id for r in conn.execute(text(QUERIES["technicians"]))]
+        return Board(rows, waiting, techs)
+
+    @classmethod
+    def schedule(cls, conn, plan: Plan):
         # Serialize the capacity read, reservation update and FIFO promotion together.
         conn.execute(text("SELECT pg_advisory_xact_lock(184033)"))
-        rows = [Assignment.model_validate(dict(r)) for r in conn.execute(text(QUERIES["schedule"])).mappings()]
-        waiting = [dict(r) for r in conn.execute(text(QUERIES["waitlist"] + " FOR UPDATE OF w")).mappings()]
-        techs = [r.id for r in conn.execute(text(QUERIES["technicians"]))]
-        board = Board(rows, waiting, techs)
-        promoted = board.apply(call)
-        if call.handoff:
-            return
-        if call.step == "cancelled":
-            conn.execute(text("DELETE FROM schedule WHERE visit_id=:id"), {"id": call.visit_id})
+        cls.read_board(conn, " FOR UPDATE OF w").commit(plan)
+        if not plan.after:
+            conn.execute(text("DELETE FROM schedule WHERE visit_id=:id"), {"id": plan.visit_id})
         else:
-            slot = board.slots[call.visit_id].model_dump()
+            slot = plan.after.model_dump()
             conn.execute(text("""UPDATE schedule SET hour=:hour, technician_id=:technician_id,
                 finalized=true, reason=:reason WHERE visit_id=:visit_id"""), slot)
             conn.execute(text("UPDATE visits SET hour=:hour WHERE id=:visit_id"), slot)
-        if promoted:
-            args = {**promoted.model_dump(), **board.slots[promoted.id].model_dump()}
+        if plan.promoted:
+            args = {**plan.promoted.model_dump(), **plan.offered.model_dump()}
             conn.execute(text("DELETE FROM waiting_list WHERE customer_id=:customer_id"), args)
             conn.execute(text("""INSERT INTO visits(id,customer_id,appliance,hour,service_date)
                 VALUES (:id,:customer_id,:appliance,:hour,:service_date)"""), args)
             conn.execute(text("""INSERT INTO schedule(visit_id,technician_id,hour,service_date,reason)
                 VALUES (:id,:technician_id,:hour,:service_date,:reason)"""), args)
 
-    def save(self, call, reply):
+    def save(self, call, reply, actor="demo-operator", plan=None):
         with self.engine.begin() as conn:
             args = {"id": call.visit_id, "version": call.version}
             customer = conn.scalar(text("SELECT customer_id FROM visits WHERE id=:id FOR UPDATE"), args)
             version = conn.scalar(text("SELECT version FROM call_sessions WHERE visit_id=:id"), args)
             if (version or 0) != call.version - 1:
                 return False
-            if call.step in {"done", "cancelled"} and not call.handoff:
-                self.schedule(conn, call)
+            if os.getenv("SHRAMII_ENV") == "production":
+                valid = conn.scalar(text("""SELECT service_date = (now() AT TIME ZONE 'Asia/Kolkata')::date + 1
+                    FROM visits WHERE id=:id"""), args)
+                if not valid:
+                    from fastapi import HTTPException
+                    raise HTTPException(409, "Visit is outside tomorrow's dispatch day.")
+            conn.execute(text("""INSERT INTO operator_actions(visit_id,version,actor,action)
+                VALUES (:id,:version,:actor,:action)"""), dict(**args, actor=actor,
+                action="respond" if reply else "restart" if version else "start"))
+            if plan and not plan.handoff:
+                self.schedule(conn, plan)
             reason = call.handoff
             snapshot = call.model_dump(mode="json")
             event = {
@@ -148,17 +208,17 @@ class Storage:
             if reason == "Opt-out":
                 conn.execute(text("UPDATE customers SET opted_out=true WHERE id=:customer"), args)
             if reason:
-                conn.execute(text("""INSERT INTO escalations VALUES (:id,:reason)
-                    ON CONFLICT (visit_id) DO UPDATE SET reason=:reason"""), args)
+                self.record_review(conn, call.visit_id, reason, "opened")
             elif call.decision:
-                conn.execute(text("DELETE FROM escalations WHERE visit_id=:id AND reason=ANY(:reasons)"),
-                             {"id": call.visit_id, "reasons": list(BOOKING_REVIEWS)})
+                prior = conn.scalar(text("SELECT reason FROM escalations WHERE visit_id=:id FOR UPDATE"), args)
+                if prior in BOOKING_REVIEWS:
+                    self.record_review(conn, call.visit_id, prior, "booking_updated")
             conn.execute(text("INSERT INTO mongo_outbox VALUES (:id,:version,:event)"), args)
         return True
 
     def flush(self):
         with self.engine.connect() as conn:
-            pending = conn.execute(text("SELECT * FROM mongo_outbox ORDER BY visit_id,version")).all()
+            pending = conn.execute(text("SELECT * FROM mongo_outbox ORDER BY visit_id,version LIMIT 100")).all()
         for row in pending:
             try:
                 self.events.replace_one({"_id": row.document["_id"]}, row.document, upsert=True)

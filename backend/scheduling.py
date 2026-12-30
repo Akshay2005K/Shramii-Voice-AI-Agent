@@ -4,11 +4,11 @@ import re
 
 from .data import TECHNICIANS, VISITS, WAITING
 from .dialogue import DIGITS
-from .models import Assignment, Call, Visit
+from .models import Assignment, Call, Plan, Visit
 
 WINDOWS = (9, 11, 14, 16)
 BOOKING_REVIEWS = {"Requested slot full", "No matching service window",
-                   "No active reservation", "No answer", "Repeated unclear replies"}
+                   "No active reservation", "No answer", "Details incomplete", "Repeated unclear replies"}
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -64,7 +64,14 @@ def nearest_window(request: str, available: list[int], current: int) -> int | No
     return min(available, key=lambda hour: (abs(hour * 60 - minutes[0]), hour != current, hour))
 
 
+class ScheduleChanged(Exception):
+    """The board moved on after a plan was made. Run the graph again on fresh data."""
+
+
 class Board:
+    def __repr__(self):  # Shown in LangSmith traces.
+        return f"Board({len(self.slots)} reservations, {len(self.waiting)} waiting)"
+
     def __init__(self, rows, waiting, technicians):
         self.slots = {row.visit_id: row for row in rows}
         self.waiting = waiting
@@ -89,62 +96,79 @@ class Board:
         return [h for h in WINDOWS if (call.choice != "reschedule" or h != old.hour)
                 and any((h, t) not in busy for t in self.technicians)]
 
-    def apply(self, call: Call) -> Visit | None:
-        """Apply a terminal decision once, returning any promoted customer."""
+    def plan(self, call: Call) -> Plan:
+        """Decide the outcome of a finished call without changing the board."""
         old = self.slots.get(call.visit_id)
-        if call.handoff or call.step not in {"cancelled", "done"}:
-            return None
+        hindi = call.language == "Hindi"
         if call.step == "cancelled":
-            call.decision = "Cancelled by customer"
             if not old:
-                return None
-            del self.slots[call.visit_id]
-        else:
-            if not old:
-                self.review(call, "No active reservation")
-                return None
-            hours = preferred_windows(call.details.get("time", ""))
-            if call.choice == "reschedule":
-                hours = [h for h in hours if h != old.hour]
-            elif old.hour in hours:
-                hours = [old.hour]
-            occupied = {(s.hour, s.technician_id) for s in self.slots.values()
-                        if s.service_date == old.service_date and s.visit_id != call.visit_id}
-            techs = sorted(self.technicians, key=lambda t: t != old.technician_id)
-            match = next(((h, t) for h in hours for t in techs if (h, t) not in occupied), None)
-            if not match:
-                self.review(call, "Requested slot full" if hours else "No matching service window")
-                alternatives = [f"{h:02}:00–{h+2:02}:00" for h in WINDOWS if h != old.hour
-                                and any((h, t) not in occupied for t in techs)]
-                if alternatives:
-                    label = " अभी खाली समय: " if call.language == "Hindi" else " Currently open windows: "
-                    call.turns[-1].text += label + ", ".join(alternatives) + " IST."
-                return None
-            hour, tech = match
-            call.decision = "Confirmed original slot" if hour == old.hour else "Moved to preferred time"
-            self.slots[call.visit_id] = old.model_copy(update=dict(
-                technician_id=tech, hour=hour, finalized=True, reason=call.decision))
-            window = f"{hour:02}:00–{hour+2:02}:00 IST"
-            call.turns[-1].text = (f"आपकी विज़िट {window} के लिए तय हो गई है।" if call.language == "Hindi"
-                                   else f"Your simulated visit is confirmed for {window}.")
-            if hour == old.hour:
-                return None
+                return Plan(visit_id=call.visit_id, decision="Cancelled by customer")
+            return self.fill(Plan(visit_id=call.visit_id, before=old, decision="Cancelled by customer"))
+        if not old:
+            return self.review(call, "No active reservation")
+        hours = preferred_windows(call.details.get("time", ""))
+        if call.choice == "reschedule":
+            hours = [h for h in hours if h != old.hour]
+        elif old.hour in hours:
+            hours = [old.hour]
+        occupied = {(s.hour, s.technician_id) for s in self.slots.values()
+                    if s.service_date == old.service_date and s.visit_id != call.visit_id}
+        techs = sorted(self.technicians, key=lambda t: t != old.technician_id)
+        match = next(((h, t) for h in hours for t in techs if (h, t) not in occupied), None)
+        if not match:
+            alternatives = [f"{h:02}:00–{h+2:02}:00" for h in WINDOWS if h != old.hour
+                            and any((h, t) not in occupied for t in techs)]
+            return self.review(call, "Requested slot full" if hours else "No matching service window", alternatives)
+        hour, tech = match
+        decision = "Confirmed original slot" if hour == old.hour else "Moved to preferred time"
+        window = f"{hour:02}:00–{hour+2:02}:00 IST"
+        plan = Plan(visit_id=call.visit_id, before=old, decision=decision,
+                    after=old.model_copy(update=dict(technician_id=tech, hour=hour, finalized=True, reason=decision)),
+                    reply=f"आपकी विज़िट {window} के लिए तय हो गई है।" if hindi
+                    else f"Your visit is confirmed for {window}.")
+        return plan if hour == old.hour else self.fill(plan)
+
+    def fill(self, plan: Plan) -> Plan:
+        """Offer the freed slot to the first waiting customer."""
         if not self.waiting:
-            return None
-        row = self.waiting.pop(0)
-        promoted = Visit(id=f"SR-{2000+row['position']}", customer_id=row["customer_id"],
-                         customer=row["customer"], area=row["area"], appliance=row["appliance"],
-                         hour=old.hour, language=row.get("language"))
-        self.slots[promoted.id] = old.model_copy(update=dict(
-            visit_id=promoted.id, finalized=False, reason=f"Waitlist #{row['position']} filled {call.visit_id} vacancy"))
-        call.decision += f". Slot offered to {promoted.id}"
-        return promoted
+            return plan
+        row, old = self.waiting[0], plan.before
+        plan.promoted = Visit(id=f"SR-{2000+row['position']}", customer_id=row["customer_id"],
+                              customer=row["customer"], area=row["area"], appliance=row["appliance"],
+                              hour=old.hour, language=row.get("language"))
+        plan.offered = old.model_copy(update=dict(
+            visit_id=plan.promoted.id, finalized=False,
+            reason=f"Waitlist #{row['position']} filled {plan.visit_id} vacancy"))
+        plan.decision += f". Slot offered to {plan.promoted.id}"
+        return plan
+
+    def commit(self, plan: Plan) -> None:
+        """Apply a plan only if the slots and the waiting list still match it."""
+        if plan.handoff or not plan.before:
+            return
+        if self.slots.get(plan.visit_id) != plan.before:
+            raise ScheduleChanged
+        if plan.after and any(
+            (s.service_date, s.hour, s.technician_id) ==
+            (plan.after.service_date, plan.after.hour, plan.after.technician_id)
+            for s in self.slots.values() if s.visit_id != plan.visit_id
+        ):
+            raise ScheduleChanged
+        if plan.promoted and (not self.waiting or self.waiting[0]["customer_id"] != plan.promoted.customer_id):
+            raise ScheduleChanged
+        if plan.after:
+            self.slots[plan.visit_id] = plan.after
+        else:
+            del self.slots[plan.visit_id]
+        if plan.promoted:
+            self.waiting.pop(0)
+            self.slots[plan.promoted.id] = plan.offered
 
     @staticmethod
-    def review(call, reason):
-        call.handoff = reason
-        call.turns[-1].text = (
-            "यह समय तय नहीं हो सका। समीक्षा के लिए भेजा गया है।" if call.language == "Hindi"
-            else "I couldn't confirm that time. I've requested human review without changing the schedule."
-        )
-
+    def review(call: Call, reason: str, alternatives=()) -> Plan:
+        hindi = call.language == "Hindi"
+        reply = ("यह समय तय नहीं हो सका। समीक्षा के लिए भेजा गया है।" if hindi
+                 else "I couldn't confirm that time. I've requested human review without changing the schedule.")
+        if alternatives:
+            reply += (" अभी खाली समय: " if hindi else " Currently open windows: ") + ", ".join(alternatives) + " IST."
+        return Plan(visit_id=call.visit_id, handoff=reason, reply=reply)

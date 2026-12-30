@@ -1,8 +1,8 @@
 {"step":"menu","reply":"Yes, confirm my visit","output":{"intent":"confirm","language":"English","problem":null,"landmark":null,"time":null}}
 {"step":"menu","reply":"मेरी बुकिंग रद्द कर दो","output":{"intent":"cancel","language":"Hindi","problem":null,"landmark":null,"time":null}}
 {"step":"menu","reply":"समय बदल दो","output":{"intent":"reschedule","language":"Hindi","problem":null,"landmark":null,"time":null}}
-{"step":"problem","reply":"My fridge is leaking","output":{"intent":"details","language":"English","problem":"My fridge is leaking","landmark":null,"time":null}}
-{"step":"problem","reply":"मोटर से आवाज आ रही है","output":{"intent":"details","language":"Hindi","problem":"मोटर से आवाज आ रही है","landmark":null,"time":null}}
+{"step":"problem","reply":"My fridge is leaking, I live near City Hospital, and 4 PM works","output":{"intent":"details","language":"English","problem":"My fridge is leaking","landmark":"near City Hospital","time":"4 PM"}}
+{"step":"problem","reply":"मोटर से आवाज आ रही है, घर मंदिर के पास है, शाम 4 बजे आइए","output":{"intent":"details","language":"Hindi","problem":"मोटर से आवाज आ रही है","landmark":"मंदिर के पास","time":"शाम 4 बजे"}}
 {"step":"landmark","reply":"Near the metro gate","output":{"intent":"details","language":"English","problem":null,"landmark":"Near the metro gate","time":null}}
 {"step":"time","reply":"शाम 4 बजे","output":{"intent":"details","language":"Hindi","problem":null,"landmark":null,"time":"शाम 4 बजे"}}
 {"step":"problem","reply":"I smell burning","output":{"intent":"urgent","language":"English","problem":null,"landmark":null,"time":null}}

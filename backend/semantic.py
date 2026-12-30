@@ -1,4 +1,5 @@
 """Local FAQ sentence vectors. No network downloads or customer text on disk."""
+import json
 import logging
 import os
 import re
@@ -9,19 +10,8 @@ from pathlib import Path
 logger = logging.getLogger("uvicorn.error.shramii.semantic")
 
 # These are search examples only. All answers come from the approved catalogue.
-EXAMPLES = {
-    "inspection": ("What do I owe for the technician to diagnose the fault?",
-                   "Is there a fee just to look at the appliance?",
-                   "What is the price of a home inspection?", "जाँच करने के कितने पैसे लगेंगे"),
-    "payment": ("Which payment methods are accepted?", "Can I settle the bill with cash?",
-                "How can I pay the technician?", "Can I transfer the money using UPI?",
-                "Do you accept electronic payments?"),
-    "rescheduling": ("Is there a penalty for moving my appointment?",
-                     "Does it cost extra to change my booking time?",
-                     "Will I be charged to postpone the visit?", "समय बदलने के कितने पैसे लगेंगे"),
-    "slots": ("What time windows can I choose?", "Are there any openings for a visit?",
-              "Is a particular appointment slot available?", "Are there any technician openings?"),
-}
+EXAMPLES = {topic: entry["examples"] for topic, entry in
+            json.loads(Path(__file__).with_name("faq.json").read_text(encoding="utf8")).items()}
 
 
 class MiniLM:
@@ -99,23 +89,26 @@ CONCEPTS = {
     "visit": r"\b(?:appointment|booking|visit|time|slot|date)\b|समय|बुकिंग|तारीख|विज़िट",
     "money": r"\b(?:cash|upi|money|bill|payment|paisa|paise)\b|पैसे|भुगतान|नकद|बिल",
     "method": r"\b(?:settle|how|methods?|ways?|transfer|accept|kaise)\b|कैसे|तरीक",
+    "cancel": r"\bcancel\w*\b|रद्द",
     "open": r"\b(?:available|availability|openings?|vacant|options?|khali)\b|खाली|उपलब्ध",
 }
 PROTOTYPES = {"inspection": {"price", "diagnosis"}, "rescheduling": {"price", "move", "visit"},
-              "payment": {"money", "method"}, "slots": {"open", "visit"}}
+              "payment": {"money", "method"}, "slots": {"open", "visit"},
+              "cancellation": {"price", "cancel"}}
 
 
 def semantic_scores(text: str) -> dict[str, float]:
     concepts = {k for k, pattern in CONCEPTS.items() if re.search(pattern, text, re.I)}
     scores = {topic: len(concepts & target) / sqrt(max(1, len(concepts)) * len(target))
               for topic, target in PROTOTYPES.items()}
+    scores = dict.fromkeys(EXAMPLES, 0.0) | scores
     if re.search(r"[\u0900-\u097f]", text):
         return scores
     model = encoder()
     if model is not None:
         try:
             dense = model.scores(text)
-            return {k: max(dense[k], scores[k] * 0.9) for k in scores}
+            return {k: max(dense.get(k, 0), scores[k] * 0.9) for k in scores}
         except Exception as exc:
             logger.warning("FAQ embedding failed (%s). Using domain vectors.", type(exc).__name__)
     return scores

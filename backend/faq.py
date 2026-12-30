@@ -1,37 +1,19 @@
 """Small fictional service catalogue. Retrieve only unambiguous, approved answers."""
+import json
 import re
 from math import log
+from pathlib import Path
 
 from .models import Language
 from .semantic import semantic_scores
 
 
-# Each entry contains search phrases and approved English and Hindi copy.
-CATALOGUE = {
-    "inspection": (
-        ("visit cost", "visit ka charge", "checking charge", "inspection price", "inspection fee", "inspection charge", "visit fee", "visiting charge", "visit charge",
-         "service call fee", "cost of inspection", "inspection cost", "जाँच शुल्क", "विजिट चार्ज"),
-        "The inspection fee is ₹199. It excludes parts and repairs.",
-        "जाँच शुल्क ₹199 है। इसमें पुर्ज़े और मरम्मत शामिल नहीं हैं।",
-    ),
-    "rescheduling": (
-        ("rescheduling fee", "reschedule fee", "reschedule charge", "reschedule cost",
-         "cost to reschedule", "reschedule free", "समय बदलने का शुल्क"),
-        "Rescheduling is free. A new time depends on availability.",
-        "समय बदलना मुफ़्त है। नया समय उपलब्धता पर निर्भर है।",
-    ),
-    "payment": (
-        ("payment methods", "how can i pay", "how do i pay", "pay by upi", "pay with cash",
-         "accept cash", "pay in cash", "accept upi", "upi se", "भुगतान कैसे", "यूपीआई से"),
-        "We accept UPI or cash after the visit.",
-        "विज़िट के बाद आप यूपीआई या नकद भुगतान कर सकते हैं।",
-    ),
-    "slots": (
-        ("have a slot", "slot available", "available slots", "time slots", "slot milega", "स्लॉट उपलब्ध"),
-        "I can record a preferred time. Availability still needs confirmation.",
-        "मैं आपकी पसंद का समय लिख सकता हूँ। उपलब्धता की पुष्टि बाकी है।",
-    ),
-}
+# The FAQ and price list live in faq.json: search phrases, example questions and
+# approved English and Hindi answers. Entries marked price_only need a pricing word,
+# so a reply such as "AC service needed" is recorded as a problem instead.
+FAQ = json.loads(Path(__file__).with_name("faq.json").read_text(encoding="utf8"))
+CATALOGUE = {topic: (entry["phrases"], entry["english"], entry["hindi"]) for topic, entry in FAQ.items()}
+PRICE_ONLY = {topic for topic, entry in FAQ.items() if entry.get("price_only")}
 
 
 # Rank the tiny bilingual corpus in memory. IDF downweights words shared by
@@ -65,21 +47,26 @@ def score(query: set[str], alias: set[str]) -> float:
 def retrieve(text: str, language: Language, *, semantic=False) -> tuple[str, str] | None:
     value = " ".join(text.casefold().split())
     if re.search(r"repair (?:cost|price|charge)|cost of (?:the )?repair|warranty|refund|"
-                 r"\b(?:parts?|fixing|cancel(?:led|ing|ling|lation)?|insurance|insured|discount|guarantee)\b|"
+                 r"\b(?:parts?|fix(?:ed|ing)?|insurance|insured|discount|guarantee)\b|"
                  r"वारंटी|पुर्जे|रिफंड|"
                  r"repair.*(?:free|how much)|(?:free|how much).*repair|मरम्मत.*(?:मुफ्त|फ्री|कितन)", value):
         return None
+    price = re.search(r"\b(?:free|complimentary|pay|paid|costs?|prices?|fees?|charges?|charged|how much|"
+                      r"penalty|muft|kitn[ai]|paisa|paise)\b|मुफ्त|मुफ़्त|फ्री|शुल्क|कितन|पैसे", value)
     matches = []
     for source, (phrases, english, hindi) in CATALOGUE.items():
+        if source in PRICE_ONLY and not price:
+            continue
         if any(re.search(r"(?<!\w)" + re.escape(phrase) + r"s?(?!\w)", value) for phrase in phrases):
             matches.append((source, hindi if language == "Hindi" else english))
     # Pair the subject with a pricing signal even when the words are far apart.
-    price = re.search(r"\b(?:free|complimentary|pay|paid|costs?|fees?|charges?|charged|how much|"
-                      r"muft|kitn[ai]|paisa|paise)\b|मुफ्त|मुफ़्त|फ्री|शुल्क|कितन|पैसे", value)
     if price and not re.search(r"\b(?:free slots?|pay (?:with|via|by|in)|payment methods?)\b", value):
         for source, subject in (
             ("inspection", r"\b(?:inspection|inspecting|checkup|checking|diagnostic)\b|जाँच|जांच|निरीक्षण"),
             ("rescheduling", r"\breschedul(?:e|ing)\b|change (?:the |my )?(?:time|slot|visit)|समय बदल"),
+            ("cancellation", r"\bcancel|रद्द"),
+            ("ac_service", r"\b(?:ac|a\.c\.|air conditioner) (?:servic|clean)|एसी (?:की )?सर्विस"),
+            ("purifier_service", r"\bpurifier (?:servic|clean)|प्यूरीफायर (?:की )?सर्विस"),
         ):
             if re.search(subject, value) and not any(key == source for key, _ in matches):
                 _, english, hindi = CATALOGUE[source]
@@ -91,7 +78,7 @@ def retrieve(text: str, language: Language, *, semantic=False) -> tuple[str, str
         return matches[0] if len(matches) == 1 else None
     query = terms(value)
     ranked = sorted(((max(score(query, alias) for alias in aliases), topic)
-                     for topic, aliases in INDEX.items()), reverse=True)
+                     for topic, aliases in INDEX.items() if price or topic not in PRICE_ONLY), reverse=True)
     best, source = ranked[0]
     if best >= 0.6 and best - ranked[1][0] >= 0.15:
         return source, CATALOGUE[source][2 if language == "Hindi" else 1]
@@ -99,8 +86,8 @@ def retrieve(text: str, language: Language, *, semantic=False) -> tuple[str, str
         return None
     dense = semantic_scores(value)
     # Require semantic evidence, then use lexical overlap to rerank close candidates.
-    fused = sorted(((dense[key] + 0.25 * lexical, key) for lexical, key in ranked), reverse=True)
+    fused = sorted(((dense.get(key, 0) + 0.25 * lexical, key) for lexical, key in ranked), reverse=True)
     best, source = fused[0]
-    if dense[source] < 0.72 or best - fused[1][0] < 0.09:
+    if dense.get(source, 0) < 0.72 or best - fused[1][0] < 0.09:
         return None
     return source, CATALOGUE[source][2 if language == "Hindi" else 1]
