@@ -75,7 +75,7 @@ async def talk(port, start):
             await socket.send(json.dumps({"event": event, "stream_sid": "S", **body}))
 
         await send("start", start={"stream_sid": "S", **start})
-        replies = iter(["3", "speak", "speak", "speak", "1"])
+        replies = iter(["3", "speak", "speak", "speak", "1", "1"])  # A key also ends the questions.
         async for raw in socket:
             message = json.loads(raw)
             if message["event"] != "mark":
@@ -100,7 +100,7 @@ def test_answered_call_books_the_chosen_visit(start):
     exotel, placed = fake_exotel()
     call, now, said = press_call(exotel, start, ["Motor noise.", "Near Metro gate.", "4 PM to 6 PM"])
     assert call["visit_id"] == "SR-1008" and call["step"] == "done" and not call["handoff"]
-    assert now["status"] == "ended" and "4 PM to 6 PM" in said[-1]
+    assert now["status"] == "ended" and "4 PM to 6 PM. Do you have any questions?" in said[-2]
     assert len(placed) == 1 and placed[0]["From"] == "09800000001" and placed[0]["CallerId"] == "08000000009"
     assert placed[0]["Url"].endswith("/acme1/exoml/start_voice/12345")
 

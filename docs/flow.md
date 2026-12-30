@@ -45,4 +45,4 @@ flowchart TD
   class G,M,T agent
 ```
 
-Each reply runs the graph once. Explicit controls and urgent phrases use rules. Groq can extract structured details, with local rules on failure. The three agents are shaded. The decision agent plans without changing the schedule, and saving commits the plan only if nothing changed in between. Otherwise the graph runs again on fresh data. The call channel updates on each save. The roster channel refreshes the queue and board on relevant changes.
+Each reply runs the graph once. Explicit controls and urgent phrases use rules. Groq can extract structured details, with local rules on failure. The three agents are shaded. The decision agent plans without changing the schedule, and saving commits the plan only if nothing changed in between. Otherwise the graph runs again on fresh data. After a phone booking, `/api/calls/ask` runs the same graph for up to three questions. They reach only the FAQ, visit time and human review nodes, so the booking can't change. The call channel updates on each save. The roster channel refreshes the queue and board on relevant changes.

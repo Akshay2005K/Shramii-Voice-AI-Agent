@@ -46,7 +46,7 @@ class Ears:
 
 
 def ring(replies, words=(), caller="+919800000001", app=None, visit="SR-1003"):
-    """Place one call. A reply is a key, 'speak', 'silence' or 'hang up'. Returns what happened."""
+    """Place one call. A reply is a key, 'speak', 'silence' or 'hang up', which is also the default. Returns what happened."""
     app = app or create_app("memory")
     voice, ears = Voice(), Ears(*words)
 
@@ -75,7 +75,7 @@ def ring(replies, words=(), caller="+919800000001", app=None, visit="SR-1003"):
                             continue
                         await send("mark", mark=message["mark"])  # The caller has heard the prompt.
                         await asyncio.sleep(0.02)
-                        reply = next(script, None)
+                        reply = next(script, "hang up")
                         if reply == "speak":
                             await sound(TONE, 8)
                             await sound(QUIET, 17)

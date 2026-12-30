@@ -90,6 +90,13 @@ def test_database_roundtrip(monkeypatch):
             call = reply(version, value)
         assert call["decision"] == "Confirmed original slot"
         assert all(r["visit_id"] != "SR-1003" for r in client.get("/api/escalations").json())
+        # Questions after the booking are saved, and an unanswered one leaves the schedule alone.
+        booked = client.get("/api/schedule").json()
+        for question in ("What is the visit fee?", "Is the technician vaccinated?"):
+            call = client.post("/api/calls/ask", json=dict(**visit, version=call["version"], text=question)).json()
+        assert call["handoff"] == "Unanswered question" and call["decision"] == "Confirmed original slot"
+        assert {"visit_id": "SR-1003", "reason": "Unanswered question"} in client.get("/api/escalations").json()
+        assert client.get("/api/schedule").json() == booked
 
     db = Storage()
     try:
@@ -109,7 +116,7 @@ def test_database_roundtrip(monkeypatch):
         with db.engine.connect() as conn:
             assert len(conn.exec_driver_sql(query.read_text()).all()) == 10
             assert conn.scalar(text("SELECT count(*) FROM call_responses")) > 4
-        assert db.snapshots()["SR-1003"].version == 12
+        assert db.snapshots()["SR-1003"].version == 14
         assert db.events.find_one({"_id": "SR-1003:5"})["decision"].startswith("Requested slot full. Offered ")
         assert db.events.find_one({"_id": "SR-1003:7"})["decision"] == "No suitable slot"
     finally:

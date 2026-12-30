@@ -7,6 +7,9 @@ Language = Literal["English", "Hindi"]
 Step = Literal["menu", "problem", "landmark", "time", "cancelled", "done"]
 
 
+MOST_QUESTIONS = 3
+
+
 class Customer(BaseModel):
     id: str
     name: str
@@ -107,3 +110,9 @@ class Call(BaseModel):
     provider: str | None = None  # Preserve historical snapshot labels.
     decision: str | None = None
     faq_source: str | None = None
+    questions: int = 0  # Asked after the booking, at most MOST_QUESTIONS.
+
+    @property
+    def takes_questions(self) -> bool:
+        """The visit is booked and nobody has been asked to follow up."""
+        return self.step == "done" and bool(self.decision) and not self.handoff and self.questions < MOST_QUESTIONS

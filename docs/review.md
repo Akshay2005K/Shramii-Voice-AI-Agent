@@ -34,6 +34,8 @@ Use separate mock sessions for demonstrations that change the schedule. A conver
 
 **Why is the failed trace red?** The customer turned down every free slot, so the scheduler kept the reservation and opened human review. The evaluation wrapper raises BookingFailed to represent the unsuccessful booking. This does not crash the service. `trace_demo --upload` uses Groq for the details in both runs. The `--groq` check separately exercises FastAPI in memory.
 
+**What if a customer has a question on the phone?** During the call, the FAQ node answers it and the pending question is repeated. After the booking, the phone asks for questions and sends them to `/api/calls/ask`. That route saves no plan, so the schedule can't change. An unknown answer, an urgent phrase or a request to change the visit opens a review, and the booking stays.
+
 **How does speech work?** Groq Whisper transcribes short recordings into editable drafts. No spoken phrase directly changes a booking.
 
 **What happens when a slot is full?** The decision node returns an offer instead of a booking: the free hours and their day. They are saved on the call, so a key press maps to a slot. The slot is not held. When the customer chooses, the node checks it again, and if someone else took it, it offers what is left. A list is offered at most four times, so the call always ends.

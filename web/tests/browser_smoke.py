@@ -122,14 +122,25 @@ def check_reviews(browser):
 
 def check_next_day(page):
     """The earlier scenarios filled tomorrow, so the agent offers the day after."""
-    page.get_by_role("button", name="Rohan Kumar", exact=False).click()
+    observer = page.context.browser.new_page()
+    observer.goto(URL)
+    for tab in (page, observer):
+        tab.get_by_role("button", name="Rohan Kumar", exact=False).click()
+        expect(tab.get_by_text("Live updates", exact=True)).to_be_visible()
     button(page, "Text").click()
     for text in ("3", "Not heating", "Near the park", "9 AM"):
         send(page, text)
     log = page.get_by_role("log")
     expect(log).to_contain_text("09:00–11:00 is full tomorrow. Nothing else is free tomorrow.")
     expect(page.get_by_role("button", name="5 · None of these")).to_be_visible()
+    # The other tab only learns this through its live channel.
+    latest = observer.get_by_role("complementary").get_by_role("paragraph")
+    expect(latest.filter(has_text="5 if none of these suit you")).to_be_visible()
     page.get_by_role("button", name="1 · 9 AM – 11 AM").click()
+    expect(latest.filter(has_text="Your visit is confirmed for")).to_be_visible()
+    observer.wait_for_timeout(1500)  # Long enough for a dropped channel to show.
+    expect(observer.get_by_text("Live updates", exact=True)).to_be_visible()
+    observer.close()
     expect(page.get_by_text("Simulation complete", exact=False)).to_be_visible()
     button(page, "Close simulation").click()
     page.get_by_role("link", name="Schedule").click()

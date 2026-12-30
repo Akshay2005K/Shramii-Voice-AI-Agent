@@ -202,12 +202,30 @@ def choose_slot(call, text, intent, slot, board):
     return intent
 
 
+VISIT_TIME = re.compile(r"\b(?:when|what time)\b.*\b(?:visit|appointment|booking|slot|technician|come|coming|arrive)\b", re.I)
+
+
+def after_booking(intent, text):
+    """The visit is booked, so only answer questions. Anything that needs a change goes to a person."""
+    if intent in {"opt_out", "urgent", "human", "cost"}:
+        return intent
+    if intent in {"cancel", "reschedule", "unavailable"}:
+        return "human"
+    return "visit_question" if tomorrow_question(text) is not None or VISIT_TIME.search(text) else "question"
+
+
 def build_agent(provider):
     async def understand(state: State):
         call = state["call"].model_copy(deep=True)
         text = state["text"]
         language, request = detect_language(text)
         intent = command(text)
+        if call.questions:
+            call.understanding, call.provider, call.faq_source = "rules", None, None
+            intent = after_booking(intent, text)
+            if intent == "cost" and await asyncio.to_thread(retrieve, text, call.language, semantic=True):
+                intent = "question"
+            return {"call": call, "intent": intent, "parsed": None, "detected": language}
         if intent == "no_answer" and call.choice:
             intent = "incomplete"
         # Only an explicit reply to the immediately preceding offer can accept it.
@@ -447,6 +465,8 @@ def build_agent(provider):
             return {"call": call}
         reason, en, hi = HANDOFF[state["intent"]]
         call.handoff, call.step = reason, "done"
+        if call.questions and state["intent"] != "opt_out":
+            en, hi = en + " Your booking stays confirmed.", hi + " आपकी बुकिंग पक्की रहेगी।"
         return {"call": call, "prefix": hi if call.language == "Hindi" else en}
 
     def respond(state: State):
@@ -476,7 +496,7 @@ def build_agent(provider):
                 if not intro:
                     intro = f"I've noted the landmark — {landmark}."
                 answer = f"{intro} We don't have a two-hour slot matching “{requested}”. {offer}"
-        elif not call.handoff:
+        elif not call.handoff and not call.questions:
             if call.offer_hours:
                 prompt = state["board"].listing(call, call.offer_hours, call.offer_date)
             elif call.language and call.step == "menu":

@@ -132,6 +132,17 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
                 continue
         raise HTTPException(409, "The schedule keeps changing. Try the reply again.")
 
+    @router.post("/calls/ask")
+    async def ask(body: ReplyRequest, request: Request) -> Call:
+        """Answer a question after the booking. This saves no plan, so the schedule can't change."""
+        call = current(body.visit_id)
+        check_version(call, body.version)
+        if not call.takes_questions:
+            raise HTTPException(409, "This call isn't taking questions.")
+        result = await agent.ainvoke({"call": call.model_copy(update={"questions": call.questions + 1}),
+                                      "text": body.text, "visit": visits[body.visit_id], "board": board})
+        return await save(result["call"], request.state.operator, body.text)
+
     async def subscribe(socket: WebSocket, subscribers: set[asyncio.Event], snapshot):
         origin = socket.headers.get("origin")
         if origin and origin not in origins:
@@ -168,7 +179,7 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
         if visit_id not in visits:
             await socket.close(code=1008)
             return
-        await subscribe(socket, listeners[visit_id], lambda: current(visit_id).model_dump())
+        await subscribe(socket, listeners[visit_id], lambda: current(visit_id).model_dump(mode="json"))
 
     @router.websocket("/ws/roster")
     async def watch_roster(socket: WebSocket):

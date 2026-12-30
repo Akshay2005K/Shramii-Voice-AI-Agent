@@ -190,12 +190,13 @@ The **Call** button makes Shramii ring the customer and hold the same conversati
 
 4. In Exotel's App Bazaar, make a flow with **Voicebot**, then **Hangup**. Paste the printed `wss://` URL into Voicebot and save.
 5. Select an English-speaking customer and click **Call**. Answer your phone, press 1, 2 or 3 for the menu, then speak the problem, landmark and time after each beep. Shramii reads the time back, and 1 accepts it.
+6. Once the visit is booked, ask up to three questions, such as "How much is the inspection?" Say "no", stay silent or hang up to finish.
 
 If Call is disabled, the reason is written below it. A busy or unanswered phone opens the **No answer** follow-up. If Exotel refuses the call, its reason is shown and the visit stays unchanged. A call restarts an unfinished text conversation once the customer answers.
 
 You can also assign the Exotel number to the flow and ring it yourself. Those calls are about Sanjay Prasad (SR-1008), or the visit given with `--visit`. Use `--app` if the app isn't on port 8000.
 
-Exotel streams the call audio through ngrok. Groq Whisper turns each reply into text, the existing `/api/calls` routes answer it, and the built-in Windows voice reads the answer in English. If a reply is silent or unclear, Shramii asks again. Hanging up early, or three failed tries in a row, sends **No answer**. Only the phone program is public, behind a secret address, and it refuses other callers. Audio is not saved.
+Exotel streams the call audio through ngrok. Groq Whisper turns each reply into text, the existing `/api/calls` routes answer it, and the built-in Windows voice reads the answer in English. If a reply is silent or unclear, Shramii asks again. Questions work at any step and are answered from the [FAQ](#faq-and-price-list). If one after the booking has no answer there, it goes to **Reviews** and the booking stays confirmed. Hanging up before the booking, or three failed tries in a row, sends **No answer**. Only the phone program is public, behind a secret address, and it refuses other callers. Audio is not saved.
 
 ## API
 
@@ -209,6 +210,7 @@ Interactive documentation is at [127.0.0.1:8000/docs](http://127.0.0.1:8000/docs
 | GET | `/api/calls/{visit_id}` | Current call |
 | POST | `/api/calls/start` | Start, resume, or restart with `restart_version` |
 | POST | `/api/calls/respond` | Send a reply with the current `version` |
+| POST | `/api/calls/ask` | Ask a question after the booking. It cannot change the schedule. |
 | GET, POST | `/api/reviews` | List, claim, release or resolve cases |
 | POST | `/api/speech/transcribe?language=en` | Transcribe audio |
 | GET | `/api/phone/{visit_id}` | Whether this visit can be called, and the call's progress |

@@ -1,6 +1,6 @@
 """Optional phone line. Exotel's Voicebot applet sends call audio here, and the existing API answers.
 
-    phone <-> Exotel <-> ngrok <-> this program <-> /api/calls/start and /api/calls/respond
+    phone <-> Exotel <-> ngrok <-> this program <-> /api/calls/start, /respond and /ask
 
 It also collects requests from the dashboard's Call button and asks Exotel to ring the customer.
 The customers are fictional, so it only ever rings PHONE_ALLOWED_CALLER.
@@ -38,6 +38,7 @@ from websockets.exceptions import ConnectionClosed
 from .agent import command
 from .dialogue import NEXT_DAY, day_name, has_time, refuses
 from .exotel import SETTINGS, Exotel, ExotelError, last_digits
+from .models import MOST_QUESTIONS
 from .speech import SPELLINGS
 
 RATE = 8000  # Exotel sends and expects 8 kHz, 16-bit, mono audio.
@@ -53,6 +54,10 @@ OR_SAY = " You can also say a time."
 MOMENT = "One moment, please."
 UNHEARD = "Sorry, I didn't catch that. "
 ENGLISH_ONLY = "Sorry, I can only speak English on the phone. "
+QUESTIONS = " Do you have any questions? Ask after the beep, or hang up if you're done."
+MORE = " Anything else?"
+ASK = "What is your question?"
+GOODBYE = " Goodbye."
 OPTED_OUT = "This customer asked us not to call again. Goodbye."
 TROUBLE = "Sorry, something went wrong. Please try again later."
 
@@ -127,6 +132,7 @@ class GroqEars:
 
 def spoken(text: str) -> str:
     """Rewrite screen text for the English voice: '09:00–11:00 IST' becomes '9 AM to 11 AM'."""
+    text = re.sub(r"₹\s?(\d[\d,]*)", r"\1 rupees", text)
     text = re.sub(r"\b([01]\d|2[0-3]):00\b",
                   lambda m: f"{int(m[1]) % 12 or 12} {'AM' if int(m[1]) < 12 else 'PM'}", text)
     text = text.replace("–", " to ").replace("—", ", ").replace("’", "'").replace(" IST", "")
@@ -147,14 +153,23 @@ def clock_times(text: str) -> str:
 FILLER = set("a an the is it its and or of to in on at near my name uh um hmm oh so okay ok you thank thanks bye".split())
 
 
+THAT_IS_ALL = re.compile(r"(?:(?:no|nope|nah|nothing(?: else)?|not now|that's (?:all|it)|that is all|i'm (?:done|good|fine)|"
+                         r"i don't(?: have any(?: questions)?)?|no questions?|thanks?|thank you|ok|okay|bye|goodbye)[\s,.!]*)+", re.I)
+YES = re.compile(r"(?:yes|yeah|sure|please|i do|i have (?:a|one) question|one question)(?:[\s,.!]+(?:please|i do|i have (?:a|one) question))?[\s.!]*", re.I)
+
+
 def usable(text: str, step: str, sure: bool) -> bool:
     """Decide whether to pass words to the agent or ask again. Safety phrases always pass."""
     intent = command(text)
     if intent in {"opt_out", "urgent", "human"}:
         return True
     words = re.findall(r"[a-z0-9']+", text.lower())
+    if sure and step == "question" and THAT_IS_ALL.fullmatch(text):
+        return True
     if not sure or not words or set(words) <= FILLER:
         return False
+    if step == "question":
+        return bool(intent) or len(words) > 1 or bool(YES.fullmatch(text))
     # A short reply with no time in it, such as "name.", is almost always misheard here.
     return step != "time" or bool(intent or refuses(text) or NEXT_DAY.search(text)) or len(words) > 2 or has_time(
         text) or words[0] in {
@@ -357,6 +372,14 @@ class Agent:
     async def reply(self, text: str):
         await self.post("respond", {"visit_id": self.visit_id, "version": self.call["version"], "text": text})
 
+    async def ask(self, text: str):
+        """Ask something after the booking. The booking can't change."""
+        await self.post("ask", {"visit_id": self.visit_id, "version": self.call["version"], "text": text})
+
+    @property
+    def booked(self) -> bool:
+        return self.call["step"] == "done" and bool(self.call["decision"]) and not self.call["handoff"]
+
     async def post(self, action: str, body: dict):
         response = await self.http.post(f"/api/calls/{action}", json=body)
         response.raise_for_status()
@@ -397,6 +420,30 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
         log("  Unclear, so asking again")
         return ""
 
+    async def questions(start):
+        """Answer questions once the visit is booked. Silence, a key, "no" or hanging up ends the call."""
+        prompt, misses = start + QUESTIONS, 0
+        while misses < 3:
+            await say(prompt, sound=beep())
+            heard = await line.listen()
+            if not isinstance(heard, bytes):
+                break
+            text = await understand(heard, "question")
+            if text and THAT_IS_ALL.fullmatch(text):
+                break
+            if not text or YES.fullmatch(text):
+                misses += 1
+                prompt = ASK if text else UNHEARD + ASK
+                continue
+            misses = 0
+            await agent.ask(text)
+            log("Question answered" if agent.booked else f"Question passed on: {agent.call['handoff']}")
+            if not agent.booked or agent.call["questions"] >= MOST_QUESTIONS:
+                await say(agent.words + GOODBYE)
+                return
+            prompt = agent.words + MORE
+        await say("Thank you." + GOODBYE)
+
     warming = asyncio.create_task(warm())
     before, misses, proposed = HELLO, 0, ""
     place, asked = None, 0
@@ -422,6 +469,10 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
                 question = f"I heard {proposed.strip(' .')}{day}. If that's right, press 1. If not, say the time again."
             elif offered:
                 question += OR_SAY
+            if agent.booked:
+                log("Booked, so taking questions")
+                await questions(before + question)
+                return
             if agent.finished or step == "menu":
                 await say(before + question)
             else:

@@ -75,6 +75,21 @@ def test_hindi(client):
     assert slots(client)["SR-1003"]["hour"] == 16 and call["step"] == "done"
 
 
+def test_live_updates_carry_the_offered_day(client):
+    """The page's live channels must stay open while a date is on offer and after it is booked."""
+    day = next_day(client)
+    respond(client, "SR-1003", *ASK)
+    with client.websocket_connect("/api/ws/calls/SR-1003") as page, client.websocket_connect("/api/ws/roster") as board:
+        assert page.receive_json()["step"] == "time" and board.receive_json()["type"] == "roster.refresh"
+        for answer in ("11 AM", "next day", "2"):
+            saved = more(client, "SR-1003", answer)
+            assert page.receive_json() == saved == client.get("/api/calls/SR-1003").json()
+        assert saved["step"] == "done" and saved["offer_date"] == day
+        assert board.receive_json()["type"] == "roster.refresh"
+    with client.websocket_connect("/api/ws/calls/SR-1003") as page:  # A page opened later.
+        assert page.receive_json() == saved
+
+
 @pytest.mark.parametrize("words", ["day after tomorrow 9 AM", "9 AM the next day", "9 AM on the day after tomorrow"])
 def test_ask_for_the_next_day_directly(client, words):
     day = next_day(client)
