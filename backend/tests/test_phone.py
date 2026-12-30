@@ -14,6 +14,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from backend import phone
+from backend.data import VISITS
 from backend.main import create_app
 
 TONE = array.array("h", [int(6000 * math.sin(n / 2)) for n in range(800)]).tobytes()  # 0.1 s of "speech".
@@ -46,9 +47,14 @@ class Ears:
         return words if isinstance(words, tuple) else (words, True)
 
 
-def ring(replies, words=(), caller="+919800000001", app=None, visit="SR-1003", voices=None):
-    """Place one call. A reply is a key, 'speak', 'silence' or 'hang up', which is also the default. Returns what happened."""
+def ring(replies, words=(), caller="+919800000001", app=None, visit="SR-1003", voices=None, first=None):
+    """Place one call. A reply is a key, 'speak', 'silence' or 'hang up', which is also the default. Returns what happened.
+
+    The language question is answered with the visit's own language and left out, unless `first` is given."""
     app = app or create_app("memory")
+    asked = [phone.HELLO + phone.CHOOSE["English"], phone.CHOOSE["Hindi"]]
+    if not voices:
+        replies = [first or ("2" if VISITS[visit].language == "Hindi" else "1"), *replies]
     voice, ears = Voice(), Ears(*words)
 
     async def run():
@@ -88,7 +94,8 @@ def ring(replies, words=(), caller="+919800000001", app=None, visit="SR-1003", v
                 await asyncio.sleep(0.2)
             call = (await http.get(f"/api/calls/{visit}")).json()
             reviews = (await http.get("/api/escalations")).json()
-            return call, voice.said, ears.steps, reviews
+            said = voice.said[2:] if not first and voice.said[:2] == asked else voice.said
+            return call, said, ears.steps, reviews
 
     return asyncio.run(asyncio.wait_for(run(), 20))
 
@@ -98,7 +105,7 @@ def test_keys_and_speech_complete_a_booking():
                                 ["Motor noise.", "Near Metro gate.", "Four p.m."])
     assert call["step"] == "done" and call["choice"] == "reschedule" and not call["handoff"]
     assert steps == ["problem", "landmark", "time"]
-    assert said[0].startswith("Hello, this is Doorstep AI") and "Press 1" in said[0]
+    assert said[0].startswith("This is the automated assistant") and "Press 1" in said[0]
     assert said.count(phone.WORDS["English"]["moment"]) == 3
     assert "I heard 4 PM. If that's right, press 1." in said[-2]
     assert "4 PM to 6 PM" in said[-1] and all(s.isascii() for s in said)

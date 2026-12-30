@@ -14,6 +14,7 @@ from backend.scheduling import preferred_windows, requested_minutes
 from backend.tests.test_phone import ring
 
 SAY = phone.WORDS["Hindi"]
+CHOICE = phone.CHOOSE["Hindi"]
 HINDI = "SR-1002"  # Arjun Sharma, 9 AM, whose booking language is Hindi.
 DETAILS = ["एसी ठंडा नहीं कर रहा है।", "मेट्रो स्टेशन के पास।"]
 
@@ -22,7 +23,7 @@ def test_a_whole_call_in_hindi():
     call, said, _, reviews = ring(
         ["1", "speak", "speak", "speak", "1", "speak", "speak"],
         [*DETAILS, "सुबह नौ बजे।", "एसी सर्विस कितने की है?", "नहीं, धन्यवाद।"], visit=HINDI)
-    assert said[0].startswith(SAY["hello"].strip()) and "1 दबाएँ" in said[0]
+    assert said[0].startswith(SAY["about"].strip()) and "1 दबाएँ" in said[0]
     assert "मैंने सुना, सुबह नौ बजे। सही है तो 1 दबाएँ। नहीं तो समय फिर से बताएँ।" in said
     assert any(s.startswith("आपकी विज़िट सुबह 9 बजे से सुबह 11 बजे के लिए तय हो गई है।") for s in said)
     assert any(s.startswith("सामान्य एसी सर्विस 599 रुपये है।") for s in said)
@@ -101,6 +102,35 @@ def test_language_changes_only_on_a_clear_request():
     assert "Which landmark is near your home?" in said[-1]
     call, said, _, _ = ring(["3", "speak", "speak"], ["Hindi please", DETAILS[0]])  # An English customer.
     assert call["language"] == "Hindi" and "आपके उपकरण में क्या समस्या है?" in " ".join(said)
+
+
+@pytest.mark.parametrize("visit, first, words, language", [
+    ("SR-1003", "2", [], "Hindi"), (HINDI, "1", [], "English"), ("SR-1001", "2", [], "Hindi"),
+    ("SR-1003", "speak", ["Hindi, please."], "Hindi"), (HINDI, "speak", ["इंग्लिश"], "English"),
+    ("SR-1003", "silence", [], "English"), (HINDI, "silence", [], "Hindi"), ("SR-1001", "silence", [], "English")])
+def test_caller_chooses_the_language(monkeypatch, visit, first, words, language):
+    monkeypatch.setattr(phone, "LANGUAGE_PATIENCE", 0.3)
+    call, said, _, _ = ring(["1", "hang up"], words, visit=visit, first=first)
+    assert said[:2] == ["Hello, this is Doorstep AI. For English, press 1.", "हिंदी के लिए 2 दबाएँ।"]
+    assert call["language"] == language and call["choice"] == "confirm" and call["handoff"] == "Details incomplete"
+    assert said[-2].startswith(phone.WORDS[language]["about"].strip())
+
+
+def test_other_answers_repeat_the_language_question_once(monkeypatch):
+    call, said, _, _ = ring(["speak", "1", "hang up"], ["The fridge is broken."], first="7")
+    assert said.count(phone.CHOOSE["Hindi"]) == 2 and call["language"] == "English" and call["choice"] == "confirm"
+
+
+def test_safety_phrase_instead_of_a_language():
+    call, _, _, _ = ring([], ["There is a burning smell"], visit="SR-1001", first="speak")
+    assert call["handoff"] == "Urgent appliance issue"
+
+
+@pytest.mark.parametrize("visit", [HINDI, "SR-1001", "SR-1003"])
+def test_without_a_hindi_voice_the_language_is_not_asked(visit):
+    call, said, _, _ = ring(["1", "hang up"], visit=visit, voices=lambda english: {"English": english})
+    assert said[0].startswith("Hello, this is Doorstep AI. This is the automated assistant")
+    assert call["language"] == "English" and call["choice"] == "confirm" and not any(CHOICE in s for s in said)
 
 
 def test_without_a_hindi_voice_english_calls_still_work():

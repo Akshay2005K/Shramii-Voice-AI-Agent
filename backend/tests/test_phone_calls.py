@@ -70,13 +70,13 @@ def press_call(exotel, start=None, words=(), visit="SR-1008", problem="", hindi=
 
 
 async def talk(port, start):
-    """Press 3, say the three details, then accept the time with 1."""
+    """Choose English, press 3, say the three details, then accept the time with 1."""
     async with connect(f"ws://127.0.0.1:{port}/secret", proxy=None) as socket:
         async def send(event, **body):
             await socket.send(json.dumps({"event": event, "stream_sid": "S", **body}))
 
         await send("start", start={"stream_sid": "S", **start})
-        replies = iter(["3", "speak", "speak", "speak", "1", "1"])  # A key also ends the questions.
+        replies = iter(["1", "3", "speak", "speak", "speak", "1", "1"])  # A key also ends the questions.
         async for raw in socket:
             message = json.loads(raw)
             if message["event"] != "mark":
@@ -157,7 +157,7 @@ def test_button_explains_why_it_is_disabled():
         assert reason(hindi) == INSTALL and reason("SR-1008") == ""
         app.post("/api/phone/next", json={"hindi_problem": ""})
         assert reason(hindi) == ""
-        assert "hasn't chosen a language" in reason("SR-1001")
+        assert reason("SR-1001") == ""  # The call asks for a language, so none needs to be saved.
         text("SR-1008", "2")
         assert "finished" in reason("SR-1008")
         text("SR-1009", "Do not call me again")

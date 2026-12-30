@@ -35,7 +35,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from .agent import command
-from .dialogue import NEXT_DAY, day_name, has_time, refuses
+from .dialogue import NEXT_DAY, day_name, detect_language, has_time, refuses
 from .exotel import SETTINGS, Exotel, ExotelError, last_digits
 from .models import MOST_QUESTIONS
 from .speech import SPELLINGS
@@ -46,12 +46,17 @@ FRAME = 320  # Speech is detected in steps of 20 ms, which is 320 bytes.
 END_OF_SPEECH = 1.5  # Seconds of quiet that mean the caller has finished. Allows a pause to think.
 MOST_TRIES = 8  # Times one question may be asked, including repeats and read-backs.
 PATIENCE = 12  # Seconds to wait for a reply, and the longest reply.
+LANGUAGE_PATIENCE = 5  # Seconds to wait for a language before using the customer's saved one.
+LANGUAGE_KEYS = {"1": "English", "2": "Hindi"}
+SAFETY = {"opt_out", "urgent", "human"}  # These always reach the agent, even when Whisper is unsure.
 
-# What the phone adds to the agent's own words.
 # The name is spelled "Doorstep AI" here so that the voices read it as two words.
+HELLO = "Hello, this is Doorstep AI. "
+CHOOSE = {"English": "For English, press 1.", "Hindi": "हिंदी के लिए 2 दबाएँ।"}
+# What the phone adds to the agent's own words.
 WORDS = {
     "English": dict(
-        hello="Hello, this is Doorstep AI, the automated assistant for your appliance repair visit. ",
+        about="This is the automated assistant for your appliance repair visit. ",
         after_beep=" Please answer after the beep.",
         or_say=" You can also say a time.",
         moment="One moment, please.",
@@ -66,7 +71,7 @@ WORDS = {
         opted_out="This customer asked us not to call again. Goodbye.",
         trouble="Sorry, something went wrong. Please try again later."),
     "Hindi": dict(
-        hello="नमस्ते, मैं डोरस्टेप ए आई हूँ, आपकी रिपेयर विज़िट का ऑटोमेटेड असिस्टेंट। ",
+        about="नमस्ते, मैं डोरस्टेप ए आई हूँ, आपकी रिपेयर विज़िट का ऑटोमेटेड असिस्टेंट। ",
         after_beep=" कृपया बीप के बाद जवाब दें।",
         or_say=" आप समय बोलकर भी बता सकते हैं।",
         moment="एक क्षण रुकिए।",
@@ -177,7 +182,7 @@ NAMES_DAY = re.compile(r"\b(?:day|tomorrow)\b|दिन|कल|परसों",
 def usable(text: str, step: str, sure: bool) -> bool:
     """Decide whether to pass words to the agent or ask again. Safety phrases always pass."""
     intent = command(text)
-    if intent in {"opt_out", "urgent", "human"}:
+    if intent in SAFETY:
         return True
     words = re.findall(r"[a-z0-9'\u0900-\u0963\u0966-\u096f]+", text.lower())
     if sure and step == "question" and (THAT_IS_ALL.fullmatch(text) or YES.fullmatch(text)):
@@ -343,11 +348,11 @@ class PhoneLine:
         echo = bool(levels) and levels[len(levels) // 2] > self.finder.threshold
         self.audio = [] if echo else [item for item in self.audio if item[0] >= self.playing_until]
 
-    async def listen(self) -> str | bytes | None:
+    async def listen(self, patience: float | None = None) -> str | bytes | None:
         """Return the key pressed, one spoken reply as audio, or None after silence."""
         finder = self.finder
         finder.reset()
-        deadline = time.monotonic() + PATIENCE
+        deadline = time.monotonic() + (patience or PATIENCE)
         done = False
         while not done and time.monotonic() < deadline:
             if self.keys:
@@ -444,6 +449,26 @@ async def converse(line: PhoneLine, agent: Agent, voices, ears):
         log("  Unclear, so asking again")
         return ""
 
+    async def choose_language():
+        """Ask for a language, in both. Silence keeps the customer's saved one, or English."""
+        saved = agent.call["language"]
+        chosen, text = saved if saved in voices else "English", ""
+        for _ in range(2 if "Hindi" in voices else 0):
+            # Each sentence needs its own voice, so this doesn't use say().
+            await line.play(await asyncio.to_thread(voices["English"].say, HELLO + CHOOSE["English"])
+                            + await asyncio.to_thread(voices["Hindi"].say, spoken_hindi(CHOOSE["Hindi"])))
+            heard = await line.listen(LANGUAGE_PATIENCE)
+            text = await understand(heard, "language") if isinstance(heard, bytes) else ""
+            picked = LANGUAGE_KEYS.get(heard) if isinstance(heard, str) else detect_language(text)[0]
+            chosen = picked or chosen
+            if heard is None or picked or command(text) in SAFETY:
+                break
+        log(f"Language: {chosen}")
+        if chosen != saved:
+            await agent.reply(chosen)
+        if command(text) in SAFETY:
+            await agent.reply(text)
+
     async def questions(start):
         """Answer questions once the visit is booked. Silence, a key, "no" or hanging up ends the call."""
         prompt, misses = start + words("questions"), 0
@@ -473,7 +498,8 @@ async def converse(line: PhoneLine, agent: Agent, voices, ears):
     place, asked = None, 0
     try:
         await agent.start()
-        before = words("hello")
+        await choose_language()
+        before = ("" if "Hindi" in voices else HELLO) + words("about")
         while True:
             if agent.call["language"] not in (None, *voices) and not agent.finished:
                 await agent.reply("English please")

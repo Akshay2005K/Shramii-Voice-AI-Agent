@@ -57,8 +57,6 @@ def phone_routes(visits, calls, blocked, clock=time.monotonic) -> APIRouter:
         visit, call = visits[visit_id], calls.get(visit_id)
         if visit.customer_id in blocked:
             return "This customer asked not to be called."
-        if not visit.language:
-            return "This customer hasn't chosen a language yet. Use Text for this visit."
         if call and call.handoff:  # This also ends the conversation, so check it first.
             if call.handoff not in AGAIN:
                 return "A person is reviewing this visit."

@@ -190,16 +190,24 @@ The **Call** button makes DoorStepAI ring the customer and hold the same convers
    ```
 
 4. In Exotel's App Bazaar, make a flow with **Voicebot**, then **Hangup**. Paste the printed `wss://` URL into Voicebot and save.
-5. Select a customer and click **Call**. The call uses their booking language. Answer your phone, press 1, 2 or 3 for the menu, then speak the problem, landmark and time after each beep. DoorStepAI reads the time back, and 1 accepts it.
+5. Select a customer and click **Call**. Answer your phone and press 1 for English or 2 for Hindi. Then press 1, 2 or 3 for the menu, and speak the problem, landmark and time after each beep. DoorStepAI reads the time back, and 1 accepts it.
 6. Once the visit is booked, ask up to three questions, such as "How much is the inspection?" Say "no", stay silent or hang up to finish.
 
-**For calls in Hindi**, install the free Windows voice once: press **Windows + Ctrl + N**, choose **Add legacy voices**, then **Add voices**, and pick **Hindi (India)**. Restart the computer, then run `python -m backend.voice` to list the voices and hear a Hindi sentence. Without it, English calls still work and **Call** explains what to install. Saying "Hindi please" or "English please" changes the language during a call. Other words don't, because an English word in a Hindi sentence is common.
+**For calls in Hindi**, install the free Windows voice once: press **Windows + Ctrl + N**, choose **Add legacy voices**, then **Add voices**, and pick **Hindi (India)**. Restart the computer, then run `python -m backend.voice` to list the voices and hear a Hindi sentence. If no Hindi voice is listed, run this in PowerShell as administrator and restart again:
+
+```powershell
+Add-WindowsCapability -Online -Name "Language.TextToSpeech~~~hi-IN~0.0.1.0"
+```
+
+Without the voice, calls skip the language question and use English, and **Call** is disabled for customers who booked in Hindi.
+
+Every call asks for a language first. If the caller presses nothing for five seconds, it uses the customer's booking language, or English if none is saved. Saying "Hindi please" or "English please" also changes the language later in the call. Other words don't, because an English word in a Hindi sentence is common.
 
 If Call is disabled, the reason is written below it. A busy or unanswered phone opens the **No answer** follow-up. If Exotel refuses the call, its reason is shown and the visit stays unchanged. A call restarts an unfinished text conversation once the customer answers.
 
 You can also assign the Exotel number to the flow and ring it yourself. Those calls are about Sanjay Prasad (SR-1008), or the visit given with `--visit`. Use `--app` if the app isn't on port 8000.
 
-Exotel streams the call audio through ngrok. Groq Whisper turns each reply into text, the existing `/api/calls` routes answer it, and a built-in Windows voice ([backend/voice.py](backend/voice.py)) reads the answer in the customer's language. If a reply is silent or unclear, DoorStepAI asks again. Questions work at any step and are answered from the [FAQ](#faq-and-price-list). If one after the booking has no answer there, it goes to **Reviews** and the booking stays confirmed. Hanging up before the booking, or three failed tries in a row, sends **No answer**. Only the phone program is public, behind a secret address, and it refuses other callers. Audio is not saved.
+Exotel streams the call audio through ngrok. Groq Whisper turns each reply into text, the existing `/api/calls` routes answer it, and a built-in Windows voice ([backend/voice.py](backend/voice.py)) reads the answer in the chosen language. If a reply is silent or unclear, DoorStepAI asks again. Questions work at any step and are answered from the [FAQ](#faq-and-price-list). If one after the booking has no answer there, it goes to **Reviews** and the booking stays confirmed. Hanging up before the booking, or three failed tries in a row, sends **No answer**. Only the phone program is public, behind a secret address, and it refuses other callers. Audio is not saved.
 
 ## API
 
