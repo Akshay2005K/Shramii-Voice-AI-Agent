@@ -5,9 +5,9 @@ This release covers one dispatch day for one service organisation. Operators ent
 ## Staff workflow
 
 1. Open **Reviews**. Urgent appliance issues appear first, followed by oldest cases.
-2. Claim a case before investigating. Open the visit to review the transcript. Return to **Reviews** to release it or record a resolution. An operator cannot close another operator's claim.
-3. Record the outcome without copying customer details into the note. Closing a review does not cancel a visit, modify the schedule or lift an opt-out.
-4. Expand **Review history** in the visit to check the last 100 transitions. PostgreSQL keeps the full event history, and operator actions on calls are keyed by visit and version. The demo shares one fictional operator identity and forgets in-memory changes on restart.
+2. Press **Review case**. This assigns the case to you and opens it with the transcript. **Back to reviews** returns to the list and keeps the case with you. An operator can read another operator's case but cannot close it.
+3. Write what you did, without copying customer details, and press **Mark as done**. To hand the case back, press **Leave for someone else**. Closing a review does not cancel a visit, modify the schedule or lift an opt-out.
+4. Expand **Review history** in the case or the visit to check the last 100 transitions. PostgreSQL keeps the full event history, and operator actions on calls are keyed by visit and version. The demo shares one fictional operator identity and forgets in-memory changes on restart.
 
 ## Deployment boundary
 

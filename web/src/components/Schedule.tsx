@@ -1,7 +1,9 @@
 import type { Roster } from "@/lib/api"
 import { timeRange } from "@/lib/queue"
 
-export function Schedule({ data, select }: { data: Roster, select: (id: string) => void }) {
+export function Schedule({ data, select, openCase }: {
+  data: Roster, select: (id: string) => void, openCase: (id: string) => void
+}) {
   const visits = new Map(data.visits.map(v => [v.id, v]))
   const confirmed = data.slots.filter(s => s.finalized).length
   return <section aria-label="Technician schedule" className="space-y-5">
@@ -39,7 +41,7 @@ export function Schedule({ data, select }: { data: Roster, select: (id: string) 
       </section>
       <section className="panel p-5">
         <h2 className="mb-3 font-semibold">Human review · {data.reviews.length}</h2>
-        {data.reviews.map(r => <button key={r.visit_id} onClick={() => select(r.visit_id)}
+        {data.reviews.map(r => <button key={r.visit_id} onClick={() => openCase(r.visit_id)}
           className="block cursor-pointer py-1 text-left text-sm hover:underline">
           {visits.get(r.visit_id)?.customer ?? r.visit_id} · {r.reason}
         </button>)}

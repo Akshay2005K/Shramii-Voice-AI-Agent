@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { AudioLines, Languages, MessageCircle, RotateCcw, Send, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useCall } from "@/lib/useCall"
+import { Transcript } from "./Transcript"
 import { VoiceControls } from "./VoiceControls"
 import { cn } from "@/lib/utils"
 import type { Roster } from "@/lib/api"
@@ -104,18 +105,7 @@ export function CallSimulator({ visit, roster }: { visit: Visit, roster: Roster 
           </p>}
           <div ref={log} role="log" aria-label="Conversation" tabIndex={0}
             className="h-[min(40dvh,22rem)] min-h-20 space-y-4 overflow-y-auto bg-slate-50 px-5 py-4">
-            {call.turns.map((turn, i) => (
-              <div key={i} className={cn("w-fit max-w-[90%]", turn.role === "customer" && "ml-auto")}>
-                <p className={cn("mb-1 text-xs font-medium text-slate-500", turn.role === "customer" && "text-right")}>
-                  {turn.role === "customer" ? "Customer" : "Shramii"}
-                </p>
-                <div lang={turn.language === "Hindi" ? "hi" : "en"}
-                  className={cn("rounded-xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-line wrap-anywhere",
-                    turn.role === "agent" ? "rounded-tl-sm border border-slate-200 bg-white" : "rounded-tr-sm bg-primary text-white")}>
-                  {turn.text}
-                </div>
-              </div>
-            ))}
+            <Transcript turns={call.turns} />
           </div>
           {(error || unavailable) && <p role="alert" className="px-4 pt-2 text-sm text-red-700">
             {error || "Backend unavailable. Reconnecting…"}

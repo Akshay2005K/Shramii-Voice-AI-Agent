@@ -68,7 +68,7 @@ Other nodes understand the reply, answer FAQ questions, ask for clarification an
 - **"Confirmed" means the slot is held.** After 1, the agent asks for the details first. **No answer** at any step ends the call and creates a follow-up for a human.
 - **Five unclear replies** to a question also go to a human.
 
-A human reviewer opens **Reviews**, claims the case, reads the transcript and records a resolution. This does not change the booking or lift an opt-out.
+A human reviewer opens **Reviews** and presses **Review case**, which assigns the case to them and shows the transcript. They write what they did and press **Mark as done**. This does not change the booking or lift an opt-out.
 
 ### Scheduling rules
 

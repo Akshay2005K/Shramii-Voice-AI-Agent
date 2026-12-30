@@ -6,15 +6,18 @@ import {
 import { CallSimulator } from "@/components/CallSimulator"
 import { simulatorApi, subscribeRoster, type Roster } from "@/lib/api"
 import { Schedule } from "@/components/Schedule"
-import { ReviewHistory, ReviewQueue } from "@/components/ReviewQueue"
+import { ReviewHistory, Reviews } from "@/components/ReviewQueue"
 import { Button } from "@/components/ui/button"
 import { queueView, timeRange, type Period, type Visit } from "@/lib/queue"
+import { goTo, usePage, type Page } from "@/lib/usePage"
 import { cn } from "@/lib/utils"
 
 const api = simulatorApi(window.location.origin)
 const periods: Period[] = ["All", "Morning", "Afternoon"]
 const colors = ["bg-orange-100 text-orange-900", "bg-blue-100 text-blue-900",
   "bg-teal-100 text-teal-900", "bg-violet-100 text-violet-900", "bg-rose-100 text-rose-900"]
+
+const titles: Record<Page, string> = { calls: "Call queue", schedule: "Technician schedule", reviews: "Reviews" }
 
 function tomorrow() {
   const india = new Date(Date.now() + 86_400_000)
@@ -63,8 +66,7 @@ export function App() {
   const [query, setQuery] = useState("")
   const [selected, setSelected] = useState<string>()
   const [data, setData] = useState<Roster>()
-  const [schedule, setSchedule] = useState(false)
-  const [reviewing, setReviewing] = useState(false)
+  const { page, caseId } = usePage()
   const [error, setError] = useState("")
   const [attempt, setAttempt] = useState(0)
 
@@ -84,6 +86,7 @@ export function App() {
   const { matches, current } = queueView(data.visits, query, period, selected)
   const active = new Set(data.slots.map(s => s.visit_id))
   const day = data.slots[0]?.service_date
+  const links: Record<Page, string> = { calls: "Call queue", schedule: "Schedule", reviews: "Reviews (" + data.reviews.length + ")" }
 
   return (
     <>
@@ -96,33 +99,33 @@ export function App() {
             {data.demo ? "Mock data" : data.operator}
           </span>
         </div>
+        <nav aria-label="Pages" className="mx-auto flex max-w-6xl gap-1 px-2 sm:px-6">
+          {(Object.keys(links) as Page[]).map(p => (
+            <a key={p} href={"#" + p} aria-current={page === p ? "page" : undefined}
+              className="border-b-2 border-transparent px-3 py-2.5 text-sm font-medium text-slate-600 hover:text-primary focus-visible:outline-2 focus-visible:outline-primary aria-[current=page]:border-primary aria-[current=page]:text-primary">
+              {links[p]}
+            </a>
+          ))}
+        </nav>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-7 sm:px-8 sm:py-10">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">{reviewing ? "Review queue" : schedule ? "Technician schedule" : "Call queue"}</h1>
+            <h1 className="text-3xl font-bold tracking-tight">{titles[page]}</h1>
             <p className="mt-1.5 text-sm text-slate-600">{active.size} reserved visits · {data.waiting.length} waiting · {data.reviews.length} for review</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
+          <p className="flex items-center gap-2 text-sm font-medium">
             <CalendarDays size={17} className="text-primary" aria-hidden /> {day ?? tomorrow()} · IST
-            <Button variant={reviewing ? "default" : "ghost"} aria-pressed={reviewing}
-              onClick={() => { setReviewing(!reviewing); setSchedule(false) }}>
-              {reviewing ? "Call queue" : "Reviews (" + data.reviews.length + ")"}
-            </Button>
-            <Button variant="ghost" className="border border-slate-200 bg-white" onClick={() => { setReviewing(false); setSchedule(s => !s) }}>
-              {schedule ? "Call queue" : "View schedule"}
-            </Button>
-          </div>
+          </p>
         </div>
         {error && <p role="alert" className="mb-3 text-sm text-red-700">
           Showing last saved schedule. {error}{" "}
           <button className="underline" onClick={() => setAttempt(x => x + 1)}>Retry connection</button>
         </p>}
-        {reviewing ? <ReviewQueue data={data} refresh={() => setAttempt(x => x + 1)} select={id => {
-          setSelected(id); setQuery(""); setPeriod("All"); setReviewing(false)
-        }} /> : schedule ? <Schedule data={data} select={id => {
-          setSelected(id); setQuery(""); setPeriod("All"); setSchedule(false)
-        }} /> : <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        {page === "reviews" ? <Reviews data={data} caseId={caseId} refresh={() => setAttempt(x => x + 1)} />
+          : page === "schedule" ? <Schedule data={data} select={id => {
+          setSelected(id); setQuery(""); setPeriod("All"); goTo("calls")
+        }} openCase={id => goTo("reviews", id)} /> : <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
           <section className="panel overflow-hidden" aria-label="Repair visits">
             <div className="flex flex-wrap items-center justify-between gap-3 p-4">
               <label className="flex min-w-0 flex-auto items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 focus-within:ring-2 focus-within:ring-primary">
