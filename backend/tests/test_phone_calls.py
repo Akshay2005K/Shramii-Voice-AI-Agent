@@ -14,7 +14,8 @@ from backend import phone
 from backend.exotel import Exotel, ExotelError
 from backend.main import create_app
 from backend.data import VISITS
-from backend.phone_calls import OFFLINE, STOPPED, phone_routes
+from backend.phone_calls import OFFLINE, OLD_PROGRAM, STOPPED, phone_routes
+from backend.voice import INSTALL
 from backend.tests.test_phone import QUIET, TONE, Ears, Voice
 
 SETTINGS = {"EXOTEL_API_KEY": "key-1", "EXOTEL_API_TOKEN": "token-1", "EXOTEL_SID": "acme1",
@@ -38,7 +39,7 @@ def fake_exotel(status="in-progress", refuse=None):
     return Exotel(SETTINGS, "9800000001", httpx.MockTransport(reply)), placed
 
 
-def press_call(exotel, start=None, words=(), visit="SR-1008", problem=""):
+def press_call(exotel, start=None, words=(), visit="SR-1008", problem="", hindi=""):
     """Press Call, then answer as the customer when `start` is given. Returns the visit and the button's state."""
     async def run():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app("memory")), base_url="http://app") as http:
@@ -50,8 +51,8 @@ def press_call(exotel, start=None, words=(), visit="SR-1008", problem=""):
                     await asyncio.sleep(0.02)
                 return now
 
-            voice, outgoing = Voice(), phone.Outgoing(http, exotel, problem, pause=0.05)
-            async with phone.phone_server("/secret", "9800000001", None, voice, Ears(*words), outgoing) as server:
+            voice, outgoing = Voice(), phone.Outgoing(http, exotel, problem, pause=0.05, hindi_problem=hindi)
+            async with phone.phone_server("/secret", "9800000001", None, {"English": voice, "Hindi": voice}, Ears(*words), outgoing) as server:
                 asking = asyncio.create_task(outgoing.run())
                 while (await state())["reason"] == OFFLINE:
                     await asyncio.sleep(0.02)
@@ -151,7 +152,12 @@ def test_button_explains_why_it_is_disabled():
         app.post("/api/phone/next", json={})
         assert reason("SR-1008") == ""
         hindi = next(v.id for v in VISITS.values() if v.language == "Hindi")
-        assert "booking language is English" in reason(hindi)
+        assert reason(hindi) == OLD_PROGRAM  # A program from before Hindi calls doesn't mention Hindi.
+        app.post("/api/phone/next", json={"hindi_problem": INSTALL})
+        assert reason(hindi) == INSTALL and reason("SR-1008") == ""
+        app.post("/api/phone/next", json={"hindi_problem": ""})
+        assert reason(hindi) == ""
+        assert "hasn't chosen a language" in reason("SR-1001")
         text("SR-1008", "2")
         assert "finished" in reason("SR-1008")
         text("SR-1009", "Do not call me again")

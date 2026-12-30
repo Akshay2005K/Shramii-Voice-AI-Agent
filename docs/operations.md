@@ -1,4 +1,4 @@
-# Shramii operator pilot
+# DoorStepAI operator pilot
 
 This release covers one dispatch day for one service organisation. Operators enter replies manually. There is no outbound dialler or automatic synchronisation to another booking platform. A confirmed or cancelled visit changes the pilot database. Use fictional data for staging.
 

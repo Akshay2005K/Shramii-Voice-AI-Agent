@@ -8,6 +8,7 @@ from backend.models import MOST_QUESTIONS
 from backend.tests.test_phone import ring
 from backend.tests.test_schedule import respond, slots
 
+SAY = phone.WORDS["English"]
 BOOK = ["1", "speak", "speak", "speak", "1"]
 WORDS = ["Motor noise.", "Near Metro gate.", "9 a.m."]
 
@@ -67,7 +68,7 @@ def test_words_that_do_not_end_the_call(words):
 
 def test_yes_and_unclear_sounds_ask_for_the_question():
     call, said, _, _ = after("Yes, please.", ("um", False), "Can I pay by UPI?")
-    assert phone.ASK in said and phone.UNHEARD + phone.ASK in said
+    assert SAY["ask"] in said and SAY["unheard"] + SAY["ask"] in said
     assert call["faq_source"] == "payment" and call["questions"] == 1
 
 
@@ -108,7 +109,7 @@ def test_the_phone_stops_after_the_last_question():
 
 
 def test_question_during_the_call():
-    """Asked instead of naming the problem. Shramii answers, then repeats its own question."""
+    """Asked instead of naming the problem. DoorStepAI answers, then repeats its own question."""
     call, said, steps, _ = ring(["1", "speak", "speak", "hang up"], ["How much is AC service?", "Motor noise."])
     assert ("A routine AC service is 599 rupees. It excludes gas refilling, parts and repairs. "
             "What's wrong with your appliance? Please answer after the beep.") in said

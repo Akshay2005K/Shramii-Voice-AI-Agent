@@ -75,6 +75,7 @@ class StartRequest(VisitRequest):
 class ReplyRequest(VisitRequest):
     version: int = Field(ge=1)
     text: str = Field(min_length=1, max_length=500)
+    phone: bool = False  # On the phone, only a clear request changes the language, not a stray word.
 
     @field_validator("text")
     @classmethod

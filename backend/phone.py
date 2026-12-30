@@ -20,7 +20,6 @@ import os
 import re
 import secrets
 import shutil
-import subprocess
 import sys
 import time
 import wave
@@ -40,59 +39,53 @@ from .dialogue import NEXT_DAY, day_name, has_time, refuses
 from .exotel import SETTINGS, Exotel, ExotelError, last_digits
 from .models import MOST_QUESTIONS
 from .speech import SPELLINGS
+from .voice import RATE, NoVoice, english_voice, hindi_voice
 
-RATE = 8000  # Exotel sends and expects 8 kHz, 16-bit, mono audio.
 CHUNK = 3200  # Exotel accepts multiples of 320 bytes, and at least 3,200.
 FRAME = 320  # Speech is detected in steps of 20 ms, which is 320 bytes.
 END_OF_SPEECH = 1.5  # Seconds of quiet that mean the caller has finished. Allows a pause to think.
 MOST_TRIES = 8  # Times one question may be asked, including repeats and read-backs.
 PATIENCE = 12  # Seconds to wait for a reply, and the longest reply.
 
-HELLO = "Hello, this is Shramii, the automated assistant for your appliance repair visit. "
-AFTER_BEEP = " Please answer after the beep."
-OR_SAY = " You can also say a time."
-MOMENT = "One moment, please."
-UNHEARD = "Sorry, I didn't catch that. "
-ENGLISH_ONLY = "Sorry, I can only speak English on the phone. "
-QUESTIONS = " Do you have any questions? Ask after the beep, or hang up if you're done."
-MORE = " Anything else?"
-ASK = "What is your question?"
-GOODBYE = " Goodbye."
-OPTED_OUT = "This customer asked us not to call again. Goodbye."
-TROUBLE = "Sorry, something went wrong. Please try again later."
-
-# One PowerShell stays open and turns each line of text into raw audio with the Windows voice.
-SPEAK = """
-Add-Type -AssemblyName System.Speech
-$voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(8000,
-  [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
-while ($null -ne ($line = [Console]::In.ReadLine())) {
-  $sound = New-Object System.IO.MemoryStream
-  $voice.SetOutputToAudioStream($sound, $format); $voice.Speak($line); $voice.SetOutputToNull()
-  [Console]::Out.WriteLine([Convert]::ToBase64String($sound.ToArray()))
+# What the phone adds to the agent's own words.
+# The name is spelled "Doorstep AI" here so that the voices read it as two words.
+WORDS = {
+    "English": dict(
+        hello="Hello, this is Doorstep AI, the automated assistant for your appliance repair visit. ",
+        after_beep=" Please answer after the beep.",
+        or_say=" You can also say a time.",
+        moment="One moment, please.",
+        unheard="Sorry, I didn't catch that. ",
+        heard="I heard {time}. If that's right, press 1. If not, say the time again.",
+        on=" on ",
+        questions=" Do you have any questions? Ask after the beep, or hang up if you're done.",
+        more=" Anything else?",
+        ask="What is your question?",
+        thanks="Thank you.",
+        goodbye=" Goodbye.",
+        opted_out="This customer asked us not to call again. Goodbye.",
+        trouble="Sorry, something went wrong. Please try again later."),
+    "Hindi": dict(
+        hello="नमस्ते, मैं डोरस्टेप ए आई हूँ, आपकी रिपेयर विज़िट का ऑटोमेटेड असिस्टेंट। ",
+        after_beep=" कृपया बीप के बाद जवाब दें।",
+        or_say=" आप समय बोलकर भी बता सकते हैं।",
+        moment="एक क्षण रुकिए।",
+        unheard="माफ़ कीजिए, मैं समझ नहीं पाया। ",
+        heard="मैंने सुना, {time}। सही है तो 1 दबाएँ। नहीं तो समय फिर से बताएँ।",
+        on=", ",
+        questions=" क्या आपका कोई सवाल है? बीप के बाद पूछें, या फ़ोन रख दें।",
+        more=" और कुछ पूछना है?",
+        ask="आपका सवाल क्या है?",
+        thanks="धन्यवाद।",
+        goodbye=" नमस्ते।",
+        opted_out="इस ग्राहक ने दोबारा कॉल न करने को कहा है। नमस्ते।",
+        trouble="माफ़ कीजिए, कुछ गड़बड़ हो गई। कृपया बाद में कोशिश करें।"),
 }
-"""
+ENGLISH_ONLY = "Sorry, I can only speak English on this call. "
 
 
 def log(text):
     print(f"{time.strftime('%H:%M:%S')}  {text}", flush=True)
-
-
-class WindowsVoice:
-    def __init__(self):
-        code = base64.b64encode(SPEAK.encode("utf-16-le")).decode()
-        self.process = subprocess.Popen(
-            ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", code],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-
-    def say(self, text: str) -> bytes:
-        self.process.stdin.write(text + "\n")
-        self.process.stdin.flush()
-        audio = base64.b64decode(self.process.stdout.readline())
-        if not audio:
-            raise RuntimeError("The Windows voice returned no audio")
-        return audio
 
 
 class GroqEars:
@@ -105,7 +98,7 @@ class GroqEars:
         """Reopen the connection if it closed. This doesn't use the speech allowance."""
         self.client.models.list()
 
-    def hear(self, audio: bytes, step: str) -> tuple[str, bool]:
+    def hear(self, audio: bytes, step: str, language: str = "English") -> tuple[str, bool]:
         """Return the words, and whether Whisper seemed sure of them."""
         sound = io.BytesIO()
         with wave.open(sound, "wb") as out:
@@ -113,8 +106,9 @@ class GroqEars:
             out.setsampwidth(2)
             out.setframerate(RATE)
             out.writeframes(louder(audio))
-        hint = SPELLINGS.get(step, {}).get("en")
-        request = dict(language="en", temperature=0, response_format="verbose_json",
+        code = "hi" if language == "Hindi" else "en"
+        hint = SPELLINGS.get(step, {}).get(code)
+        request = dict(language=code, temperature=0, response_format="verbose_json",
                        file=("reply.wav", sound.getvalue(), "audio/wav"), **({"prompt": hint} if hint else {}))
         create = self.client.audio.transcriptions.create
         try:
@@ -126,8 +120,20 @@ class GroqEars:
         confidence = min((p.get("avg_logprob") or 0 for p in parts), default=-9)
         log(f"  Whisper: confidence {confidence:.2f} (0 is best), chance of no speech {silence:.2f}")
         text = result.text.strip()[:500]
-        copied = bool(hint) and len(text.split()) > 4 and text.strip(" .") in hint
+        copied = bool(hint) and len(text.split()) > 4 and text.strip(" .।") in hint
         return text, silence < 0.6 and confidence > -1 and not copied
+
+
+def spoken_hindi(text: str) -> str:
+    """Rewrite screen text for the Hindi voice: '14:00–16:00 IST' becomes 'दोपहर 2 बजे से शाम 4 बजे'."""
+    def clock(match):
+        hour = int(match[1])
+        return f"{'सुबह' if hour < 12 else 'दोपहर' if hour < 16 else 'शाम'} {hour % 12 or 12} बजे"
+
+    text = re.sub(r"₹\s?(\d[\d,]*)", r"\1 रुपये", text)
+    text = re.sub(r"\b([01]\d|2[0-3]):00\b", clock, text)
+    text = text.replace("–", " से ").replace("—", ", ").replace(" IST", "")
+    return " ".join(re.sub("[“”()]", " ", text).split())
 
 
 def spoken(text: str) -> str:
@@ -150,12 +156,22 @@ def clock_times(text: str) -> str:
     return re.sub(r"(?<=\d)\s*([ap])(?:\.\s?m\b\.?|m\b)", lambda m: f" {m[1].upper()}M", text, flags=re.I)
 
 
-FILLER = set("a an the is it its and or of to in on at near my name uh um hmm oh so okay ok you thank thanks bye".split())
-
-
-THAT_IS_ALL = re.compile(r"(?:(?:no|nope|nah|nothing(?: else)?|not now|that's (?:all|it)|that is all|i'm (?:done|good|fine)|"
-                         r"i don't(?: have any(?: questions)?)?|no questions?|thanks?|thank you|ok|okay|bye|goodbye)[\s,.!]*)+", re.I)
-YES = re.compile(r"(?:yes|yeah|sure|please|i do|i have (?:a|one) question|one question)(?:[\s,.!]+(?:please|i do|i have (?:a|one) question))?[\s.!]*", re.I)
+FILLER = set("a an the is it its and or of to in on at near my name uh um hmm oh so okay ok you thank thanks bye "
+             "है हैं और मैं मेरा मेरी मेरे नाम जी का की के को में पर से यह ये वो तो अच्छा ओके ठीक धन्यवाद शुक्रिया नमस्ते हम्म".split())
+# Whisper writes these when it hears noise on a Hindi call.
+INVENTED = re.compile("सब्सक्राइब|देखने के लिए|प्रस्तुत")
+SHORT_TIMES = set("yes yeah no sure morning afternoon evening noon हाँ हां जी नहीं सुबह दोपहर शाम रात".split())
+END = r"[\s,.!।]*"
+THAT_IS_ALL = re.compile(
+    r"(?:(?:no|nope|nah|nothing(?: else)?|not now|that's (?:all|it)|that is all|i'm (?:done|good|fine)|"
+    r"i don't(?: have any(?: questions)?)?|no questions?|thanks?|thank you|ok|okay|bye|goodbye|"
+    r"(?:जी |और |अभी )?(?:कुछ |कोई सवाल )?नहीं(?: है| पूछना(?: है)?)?|बस(?: इतना ही)?|जी(?=[\s,]+\S)|ठीक है|धन्यवाद(?: जी)?|शुक्रिया|नमस्ते|"
+    r"अलविदा|बाय|ओके|थैंक यू|नो)" + END + ")+", re.I)
+YES = re.compile(r"(?:(?:yes|yeah|sure|please|i do|i have (?:a|one) question|one question|"
+                 r"(?:जी )?(?:हाँ|हां)(?: जी)?|जी|(?:मेरा |एक )?(?:एक )?सवाल(?: पूछना)? है|पूछना है)" + END + ")+", re.I)
+RIGHT = re.compile(r"(?!.*नहीं)(?:(?:yes|yeah|right|correct|that's right)\b|(?:जी )?(?:हाँ|हां)|जी|सही|ठीक)", re.I)
+WRONG = re.compile(r"(?:no|wrong|nope)\b|.*(?:नहीं|गलत|ग़लत)", re.I)
+NAMES_DAY = re.compile(r"\b(?:day|tomorrow)\b|दिन|कल|परसों", re.I)
 
 
 def usable(text: str, step: str, sure: bool) -> bool:
@@ -163,17 +179,16 @@ def usable(text: str, step: str, sure: bool) -> bool:
     intent = command(text)
     if intent in {"opt_out", "urgent", "human"}:
         return True
-    words = re.findall(r"[a-z0-9']+", text.lower())
-    if sure and step == "question" and THAT_IS_ALL.fullmatch(text):
+    words = re.findall(r"[a-z0-9'\u0900-\u0963\u0966-\u096f]+", text.lower())
+    if sure and step == "question" and (THAT_IS_ALL.fullmatch(text) or YES.fullmatch(text)):
         return True
-    if not sure or not words or set(words) <= FILLER:
+    if not sure or not words or set(words) <= FILLER or INVENTED.search(text):
         return False
     if step == "question":
-        return bool(intent) or len(words) > 1 or bool(YES.fullmatch(text))
+        return bool(intent) or len(words) > 1
     # A short reply with no time in it, such as "name.", is almost always misheard here.
     return step != "time" or bool(intent or refuses(text) or NEXT_DAY.search(text)) or len(words) > 2 or has_time(
-        text) or words[0] in {
-        "yes", "yeah", "no", "sure", "morning", "afternoon", "evening", "noon"}
+        text) or words[0] in SHORT_TIMES
 
 
 def louder(audio: bytes) -> bytes:
@@ -370,7 +385,7 @@ class Agent:
         await self.post("start", body)
 
     async def reply(self, text: str):
-        await self.post("respond", {"visit_id": self.visit_id, "version": self.call["version"], "text": text})
+        await self.post("respond", {"visit_id": self.visit_id, "version": self.call["version"], "text": text, "phone": True})
 
     async def ask(self, text: str):
         """Ask something after the booking. The booking can't change."""
@@ -394,9 +409,18 @@ class Agent:
         return next(t["text"] for t in reversed(self.call["turns"]) if t["role"] == "agent")
 
 
-async def converse(line: PhoneLine, agent: Agent, voice, ears):
+async def converse(line: PhoneLine, agent: Agent, voices, ears):
+    """Hold the call. `voices` has one voice for each language this computer can speak."""
+    def language() -> str:
+        chosen = agent.call and agent.call["language"]
+        return chosen if chosen in voices else "English"
+
+    def words(name) -> str:
+        return WORDS[language()][name]
+
     async def say(text, wait=True, sound=b""):
-        await line.play(await asyncio.to_thread(voice.say, spoken(text)) + sound, wait)
+        ready = spoken_hindi(text) if language() == "Hindi" else spoken(text)
+        await line.play(await asyncio.to_thread(voices[language()].say, ready) + sound, wait)
 
     async def warm():
         try:
@@ -408,13 +432,13 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
         """Turn a key or a spoken reply into text. Empty text means ask again."""
         if not isinstance(heard, bytes):
             return heard or ""
-        await say(MOMENT, wait=False)
+        await say(words("moment"), wait=False)
         try:
-            text, sure = await asyncio.to_thread(ears.hear, heard, step)
+            text, sure = await asyncio.to_thread(ears.hear, heard, step, language())
         except Exception as error:
             log(f"Speech to text failed ({type(error).__name__})")
             return ""
-        text = clock_times(text).rstrip(". ")  # The agent adds its own full stop after a quoted answer.
+        text = clock_times(text).rstrip(". ।")  # The agent adds its own full stop after a quoted answer.
         if usable(text, step, sure):
             return text
         log("  Unclear, so asking again")
@@ -422,7 +446,7 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
 
     async def questions(start):
         """Answer questions once the visit is booked. Silence, a key, "no" or hanging up ends the call."""
-        prompt, misses = start + QUESTIONS, 0
+        prompt, misses = start + words("questions"), 0
         while misses < 3:
             await say(prompt, sound=beep())
             heard = await line.listen()
@@ -433,24 +457,25 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
                 break
             if not text or YES.fullmatch(text):
                 misses += 1
-                prompt = ASK if text else UNHEARD + ASK
+                prompt = ("" if text else words("unheard")) + words("ask")
                 continue
             misses = 0
             await agent.ask(text)
             log("Question answered" if agent.booked else f"Question passed on: {agent.call['handoff']}")
             if not agent.booked or agent.call["questions"] >= MOST_QUESTIONS:
-                await say(agent.words + GOODBYE)
+                await say(agent.words + words("goodbye"))
                 return
-            prompt = agent.words + MORE
-        await say("Thank you." + GOODBYE)
+            prompt = agent.words + words("more")
+        await say(words("thanks") + words("goodbye"))
 
     warming = asyncio.create_task(warm())
-    before, misses, proposed = HELLO, 0, ""
+    before, misses, proposed = "", 0, ""
     place, asked = None, 0
     try:
         await agent.start()
+        before = words("hello")
         while True:
-            if agent.call["language"] == "Hindi" and not agent.finished:
+            if agent.call["language"] not in (None, *voices) and not agent.finished:
                 await agent.reply("English please")
                 before = ENGLISH_ONLY
             # Never ask the same thing forever. The app counts replies it couldn't use.
@@ -464,11 +489,11 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
             offered = agent.call["offer_date"] if agent.call["offer_hours"] else None
             question = agent.words
             if proposed:
-                day = f" on {day_name(date.fromisoformat(offered), 'English')}" if offered and not re.search(
-                    r"\b(?:day|tomorrow)\b", proposed, re.I) else ""
-                question = f"I heard {proposed.strip(' .')}{day}. If that's right, press 1. If not, say the time again."
+                day = "" if not offered or NAMES_DAY.search(proposed) else (
+                    words("on") + day_name(date.fromisoformat(offered), language()))
+                question = words("heard").format(time=proposed.strip(" .") + day)
             elif offered:
-                question += OR_SAY
+                question += words("or_say")
             if agent.booked:
                 log("Booked, so taking questions")
                 await questions(before + question)
@@ -476,7 +501,7 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
             if agent.finished or step == "menu":
                 await say(before + question)
             else:
-                await say(before + question + (AFTER_BEEP if step == "problem" else ""), sound=beep())
+                await say(before + question + (words("after_beep") if step == "problem" else ""), sound=beep())
             if agent.finished:
                 log(f"Finished: {agent.call['handoff'] or agent.call['step']}")
                 return
@@ -487,13 +512,13 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
             before = ""
             if not text:
                 misses += 1
-                before = UNHEARD
+                before = words("unheard")
                 if misses < 3:
                     continue
                 text = "[no answer]"
-            elif proposed and (text == "1" or re.match(r"(?:yes|yeah|right|correct|that's right)\b", text, re.I)):
+            elif proposed and (text == "1" or RIGHT.match(text) and not has_time(text)):
                 text = proposed
-            elif proposed and (isinstance(heard, str) or re.match(r"(?:no|wrong|nope)\b", text, re.I) and not has_time(text)):
+            elif proposed and (isinstance(heard, str) or WRONG.match(text) and not has_time(text)):
                 proposed = ""
                 continue
             elif step == "time" and isinstance(heard, bytes) and has_time(text) and not command(text):
@@ -513,7 +538,7 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
         reason = response.json().get("detail") if response is not None and response.status_code == 409 else ""
         log(f"The app refused or did not answer. {reason or type(error).__name__}")
         try:
-            await say(OPTED_OUT if "opted out" in reason else TROUBLE)
+            await say(words("opted_out" if "opted out" in reason else "trouble"))
         except HungUp:
             pass
     finally:
@@ -523,8 +548,10 @@ async def converse(line: PhoneLine, agent: Agent, voice, ears):
 class Outgoing:
     """Calls the customer when someone presses Call in the dashboard. One call at a time."""
 
-    def __init__(self, http: httpx.AsyncClient, exotel: Exotel | None, problem: str = "", pause: float = 3):
+    def __init__(self, http: httpx.AsyncClient, exotel: Exotel | None, problem: str = "", pause: float = 3,
+                 hindi_problem: str = ""):
         self.http, self.exotel, self.problem, self.pause = http, exotel, problem, pause
+        self.hindi_problem = hindi_problem
         self.busy, self.agent, self.sid = False, None, None
         self.answered, self.over = asyncio.Event(), asyncio.Event()
 
@@ -544,7 +571,8 @@ class Outgoing:
         calling = None
         while True:
             try:
-                response = await self.http.post("/api/phone/next", json={"problem": self.problem, "busy": self.busy})
+                response = await self.http.post("/api/phone/next", json={
+                    "problem": self.problem, "hindi_problem": self.hindi_problem, "busy": self.busy})
                 if response.raise_for_status().json()["id"]:
                     calling = asyncio.create_task(self.call(**response.json()))  # Keep a reference to the task.
             except (httpx.HTTPError, ValueError, KeyError):
@@ -599,7 +627,7 @@ class Outgoing:
         return "failed"
 
 
-def phone_server(path: str, allowed: str, new_agent, voice, ears, outgoing: Outgoing | None = None):
+def phone_server(path: str, allowed: str, new_agent, voices, ears, outgoing: Outgoing | None = None):
     """Build the public side: one secret address, one allowed phone, one call at a time."""
     busy = asyncio.Lock()
 
@@ -622,7 +650,7 @@ def phone_server(path: str, allowed: str, new_agent, voice, ears, outgoing: Outg
                 if outgoing:
                     outgoing.busy = True
                 try:
-                    await converse(line, placed or new_agent(), voice, ears)
+                    await converse(line, placed or new_agent(), voices, ears)
                 finally:
                     if outgoing:
                         outgoing.busy = False
@@ -639,7 +667,7 @@ def phone_server(path: str, allowed: str, new_agent, voice, ears, outgoing: Outg
 
 def settings() -> dict[str, str]:
     values = dotenv_values(Path(__file__).with_name(".env"), interpolate=False)
-    names = ("GROQ_API_KEY", "PHONE_ALLOWED_CALLER", "PHONE_LINK_SECRET", *SETTINGS)
+    names = ("GROQ_API_KEY", "PHONE_ALLOWED_CALLER", "PHONE_LINK_SECRET", "PHONE_ENGLISH_VOICE", *SETTINGS)
     return {name: (values.get(name) or os.getenv(name) or "").strip() for name in names}
 
 
@@ -657,8 +685,22 @@ async def prepare_calls(values: dict, phone: str) -> tuple[Exotel | None, str]:
     return exotel, ""
 
 
+def prepare_voices(name: str = "") -> tuple[dict, str]:
+    """Start both voices. English calls work without the Hindi one."""
+    voices = {"English": english_voice(name)}
+    voices["English"].say("Ready.")
+    try:
+        hindi = hindi_voice()
+        hindi.say("नमस्ते")
+    except NoVoice as error:
+        return voices, str(error)
+    except Exception:
+        return voices, "The Hindi voice isn't working. Run python -m backend.voice to see why."
+    return {**voices, "Hindi": hindi}, ""
+
+
 async def main():
-    options = argparse.ArgumentParser(description="Answer and place Exotel calls with the running Shramii app.")
+    options = argparse.ArgumentParser(description="Answer and place Exotel calls with the running DoorStepAI app.")
     options.add_argument("--visit", default="SR-1008", help="mock visit for calls that you make to the Exotel number")
     options.add_argument("--app", default="http://127.0.0.1:8000", help="address of the running app")
     options = options.parse_args()
@@ -678,21 +720,25 @@ async def main():
             visits = (await http.get("/api/visits")).raise_for_status().json()
         except (httpx.HTTPError, ValueError):
             sys.exit(f"The app isn't answering at {options.app}. Start it first with npm.cmd run dev.")
-        if not any(v["id"] == options.visit and v["language"] == "English" for v in visits):
-            sys.exit("Choose a visit whose language is English, such as SR-1008.")
+        if options.visit not in {v["id"] for v in visits if v["language"]}:
+            sys.exit("Choose a visit that has a booking language, such as SR-1008.")
         print("Preparing the voice and Groq. This can take 20 seconds.", flush=True)
-        voice, ears = WindowsVoice(), GroqEars(key)
+        ears = GroqEars(key)
         try:
-            sample = await asyncio.to_thread(voice.say, "The motor is noisy.")
+            voices, hindi_problem = await asyncio.to_thread(prepare_voices, values["PHONE_ENGLISH_VOICE"])
+            sample = await asyncio.to_thread(voices["English"].say, "The motor is noisy.")
             await asyncio.to_thread(ears.hear, sample, "menu")
+        except NoVoice as error:
+            sys.exit(f"{error}. Check PHONE_ENGLISH_VOICE in backend/.env, or leave it empty.")
         except Exception as error:
             sys.exit(f"The voice or Groq isn't working ({type(error).__name__}).")
 
         exotel, problem = await prepare_calls(values, allowed)
         print(f"Call button: {problem or 'ready'}", flush=True)
-        outgoing = Outgoing(http, exotel, problem)
+        print(f"Hindi calls: {hindi_problem or 'ready'}", flush=True)
+        outgoing = Outgoing(http, exotel, problem, hindi_problem=hindi_problem)
         path = "/" + (secret or secrets.token_hex(16))
-        async with phone_server(path, allowed, lambda: Agent(http, options.visit), voice, ears, outgoing) as server:
+        async with phone_server(path, allowed, lambda: Agent(http, options.visit), voices, ears, outgoing) as server:
             port = server.sockets[0].getsockname()[1]
             tunnel = await asyncio.create_subprocess_exec(
                 ngrok, "http", f"http://127.0.0.1:{port}", "--log", "stdout", "--log-format", "logfmt",

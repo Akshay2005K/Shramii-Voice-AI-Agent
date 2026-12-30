@@ -75,7 +75,7 @@ export function App() {
 
   if (!data) return (
     <main className="panel mx-auto mt-12 max-w-lg space-y-4 p-6">
-      <h1 className="text-xl font-semibold">Shramii call queue</h1>
+      <h1 className="text-xl font-semibold">DoorStepAI call queue</h1>
       {error ? <>
         <p role="alert">{error}</p>
         <p className="text-sm text-slate-600">From the project folder, run</p>
@@ -94,7 +94,7 @@ export function App() {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-4 py-4 sm:px-8">
           <div className="rounded-xl bg-primary p-2 text-white"><AudioLines aria-hidden /></div>
-          <span className="text-xl font-bold tracking-tight">Shramii</span>
+          <span className="text-xl font-bold tracking-tight">DoorStepAI</span>
           <span className="ml-2 hidden border-l border-slate-200 pl-5 text-sm text-slate-500 sm:block">Service operations</span>
           <span className="ml-auto rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
             {data.demo ? "Mock data" : data.operator}

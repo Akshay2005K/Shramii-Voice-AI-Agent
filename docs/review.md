@@ -1,4 +1,4 @@
-# Shramii technical review
+# DoorStepAI technical review
 
 ## A 20-minute walkthrough
 
@@ -33,6 +33,8 @@ Use separate mock sessions for demonstrations that change the schedule. A conver
 **Why are there eleven reservations after starting with ten?** Moving a visit fills an open slot. Offering the freed slot to a waiter adds a provisional visit. The board has capacity for twelve. A provisional offer still needs confirmation.
 
 **Why is the failed trace red?** The customer turned down every free slot, so the scheduler kept the reservation and opened human review. The evaluation wrapper raises BookingFailed to represent the unsuccessful booking. This does not crash the service. `trace_demo --upload` uses Groq for the details in both runs. The `--groq` check separately exercises FastAPI in memory.
+
+**How do Hindi calls work?** The agent is the same one that answers in Text. The phone program tells Whisper to listen for Hindi, rewrites times and prices as they are spoken, and uses a Windows Hindi voice. Safety phrases in Hindi, and English ones that Whisper writes in Hindi letters, still use rules. The keypad works in both languages, and times are read back before booking.
 
 **What if a customer has a question on the phone?** During the call, the FAQ node answers it and the pending question is repeated. After the booking, the phone asks for questions and sends them to `/api/calls/ask`. That route saves no plan, so the schedule can't change. An unknown answer, an urgent phrase or a request to change the visit opens a review, and the booking stays.
 

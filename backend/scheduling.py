@@ -12,6 +12,12 @@ BOOKING_REVIEWS = {"No suitable slot", "Requested slot full", "No matching servi
                    "No active reservation", "No answer", "Details incomplete", "Repeated unclear replies"}
 
 
+def hindi_part(minutes: int) -> str:
+    """Write a time such as "साढ़े चार बजे" as a clock time. Visits run from morning to evening."""
+    hour, minute = divmod(minutes, 60)
+    return f"{hour}:{minute:02} {'am' if 7 <= hour <= 11 else 'pm'}"
+
+
 def requested_minutes(text: str) -> list[int]:
     """Parse the requested start and optional end without rounding to a service slot."""
     value = NEXT_DAY.sub(" ", text.casefold().translate(DIGITS)).replace(".", "").strip()
@@ -21,8 +27,11 @@ def requested_minutes(text: str) -> list[int]:
                                   "chhe छह", "saat सात", "aath आठ", "nau नौ", "das दस",
                                   "gyarah ग्यारह", "barah बारह"), 1):
         for word in names.split():
-            value = re.sub(r"(?<!\w)" + word + r"(?=\s*(?:baje|बजे))", str(hour), value)
+            value = re.sub(r"(?<!\w)" + word + r"(?=\s*(?:baje|बजे|(?:se|से)\s+\S+\s+(?:baje|बजे)))", str(hour), value)
     value = re.sub(r"\bnoon\b", "12 pm", value)
+    for word, shift in (("साढ़े", 30), ("साढे", 30), ("सवा", 15), ("पौने", -15)):  # Half past, quarter past, quarter to.
+        value = re.sub(word + r"\s+(\d{1,2})\s*बजे", lambda m: hindi_part(int(m[1]) * 60 + shift), value)
+    value = re.sub("डेढ़ बजे", hindi_part(90), re.sub("ढाई बजे", hindi_part(150), value))
     times = re.findall(r"(?<!\d)(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?!\d)", value)
     if not 1 <= len(times) <= 2:
         return []
@@ -33,6 +42,8 @@ def requested_minutes(text: str) -> list[int]:
             return []
         if suffix:
             hour = hour % 12 + (12 if suffix == "pm" else 0)
+        elif 7 <= hour <= 11 and re.search(r"शाम|रात|\b(?:shaam|raat|evening|night)\b", value):
+            hour += 12
         elif 1 <= hour <= 6 and not m and not re.search("सुबह|subah|morning", value):
             hour += 12
         minutes.append(hour * 60 + int(m or 0))

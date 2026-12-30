@@ -124,7 +124,7 @@ def call_routes(origins, visits, calls, blocked, database, escalations, board) -
         for _ in range(3):
             snapshot = await anyio.to_thread.run_sync(db.board) if db else board
             result = await agent.ainvoke({"call": call, "text": body.text, "visit": visits[body.visit_id],
-                                          "board": snapshot})
+                                          "board": snapshot, "phone": body.phone})
             try:
                 return await save(result["call"], request.state.operator, body.text, result.get("plan"))
             except ScheduleChanged:

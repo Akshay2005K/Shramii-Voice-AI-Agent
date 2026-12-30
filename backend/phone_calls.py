@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from .models import VisitRequest
 
+OLD_PROGRAM = "Restart the phone program to call in Hindi."
 OFFLINE = "Start the phone program to use Call."
 STOPPED = "The phone program stopped during the call."
 AGAIN = {"No answer", "Details incomplete", "Repeated unclear replies"}  # Follow-ups worth another call.
@@ -26,6 +27,7 @@ logging.getLogger("uvicorn.access").addFilter(lambda record: "/api/phone/" not i
 
 class Phone(BaseModel):
     problem: str = Field(default="", max_length=300)  # Why the phone program can't dial.
+    hindi_problem: str = Field(default=OLD_PROGRAM, max_length=300)  # Why it can't speak Hindi.
     busy: bool = False
 
 
@@ -55,8 +57,8 @@ def phone_routes(visits, calls, blocked, clock=time.monotonic) -> APIRouter:
         visit, call = visits[visit_id], calls.get(visit_id)
         if visit.customer_id in blocked:
             return "This customer asked not to be called."
-        if visit.language != "English":
-            return "Phone calls need a customer whose booking language is English."
+        if not visit.language:
+            return "This customer hasn't chosen a language yet. Use Text for this visit."
         if call and call.handoff:  # This also ends the conversation, so check it first.
             if call.handoff not in AGAIN:
                 return "A person is reviewing this visit."
@@ -66,6 +68,8 @@ def phone_routes(visits, calls, blocked, clock=time.monotonic) -> APIRouter:
             return OFFLINE
         if phone.problem:
             return phone.problem
+        if visit.language == "Hindi" and phone.hindi_problem:
+            return phone.hindi_problem
         if phone.busy or latest["status"] in ACTIVE:
             return "The phone is on a call."
         return ""

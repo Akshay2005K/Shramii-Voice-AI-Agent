@@ -83,7 +83,7 @@ def create_app(storage=None) -> FastAPI:
 
     origins = [s.strip() for s in os.getenv("SHRAMII_ORIGINS", DEFAULT_ORIGINS).split(",") if s.strip()]
     secret = deployment(mode, origins)
-    app = FastAPI(title="Shramii Service Operations", version="0.7.0", lifespan=lifespan,
+    app = FastAPI(title="DoorStepAI Service Operations", version="0.7.0", lifespan=lifespan,
                   openapi_url=None if secret else "/openapi.json")
     app.add_middleware(OperatorAccess, secret=secret, origins=origins)
     app.add_middleware(

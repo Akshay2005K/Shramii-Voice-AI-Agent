@@ -14,6 +14,9 @@
       "cost of inspection",
       "inspection cost",
       "जाँच शुल्क",
+      "जाँच के कितने पैसे",
+      "चेकिंग के कितने पैसे",
+      "चेकिंग चार्ज",
       "विजिट चार्ज"
     ],
     "examples": [
@@ -56,7 +59,10 @@
       "accept upi",
       "upi se",
       "भुगतान कैसे",
-      "यूपीआई से"
+      "यूपीआई से",
+      "यूपीआई चलेगा",
+      "upi चलेगा",
+      "कैश चलेगा"
     ],
     "examples": [
       "Which payment methods are accepted?",
@@ -132,7 +138,9 @@
       "service areas",
       "areas covered",
       "किन इलाकों",
-      "कौन से इलाके"
+      "कौन से इलाके",
+      "कहाँ सेवा",
+      "कहाँ कहाँ"
     ],
     "examples": [
       "Do you send technicians to my part of the city?",

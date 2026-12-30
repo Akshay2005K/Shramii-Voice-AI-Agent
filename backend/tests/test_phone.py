@@ -33,19 +33,20 @@ class Ears:
     """Returns the scripted words in order, whatever the audio was."""
 
     def __init__(self, *words):
-        self.words, self.steps = list(words), []
+        self.words, self.steps, self.languages = list(words), [], []
 
     def warm(self):
         pass
 
-    def hear(self, audio, step):
+    def hear(self, audio, step, language):
         assert audio
         self.steps.append(step)
+        self.languages.append(language)
         words = self.words.pop(0)
         return words if isinstance(words, tuple) else (words, True)
 
 
-def ring(replies, words=(), caller="+919800000001", app=None, visit="SR-1003"):
+def ring(replies, words=(), caller="+919800000001", app=None, visit="SR-1003", voices=None):
     """Place one call. A reply is a key, 'speak', 'silence' or 'hang up', which is also the default. Returns what happened."""
     app = app or create_app("memory")
     voice, ears = Voice(), Ears(*words)
@@ -53,7 +54,7 @@ def ring(replies, words=(), caller="+919800000001", app=None, visit="SR-1003"):
     async def run():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://app") as http:
             async with phone.phone_server("/secret", "9800000001", lambda: phone.Agent(http, visit),
-                                          voice, ears) as server:
+                                          voices(voice) if voices else {"English": voice, "Hindi": voice}, ears) as server:
                 port = server.sockets[0].getsockname()[1]
                 async with connect(f"ws://127.0.0.1:{port}/secret", proxy=None) as socket:
                     async def send(event, **body):
@@ -97,8 +98,8 @@ def test_keys_and_speech_complete_a_booking():
                                 ["Motor noise.", "Near Metro gate.", "Four p.m."])
     assert call["step"] == "done" and call["choice"] == "reschedule" and not call["handoff"]
     assert steps == ["problem", "landmark", "time"]
-    assert said[0].startswith("Hello, this is Shramii") and "Press 1" in said[0]
-    assert said.count(phone.MOMENT) == 3
+    assert said[0].startswith("Hello, this is Doorstep AI") and "Press 1" in said[0]
+    assert said.count(phone.WORDS["English"]["moment"]) == 3
     assert "I heard 4 PM. If that's right, press 1." in said[-2]
     assert "4 PM to 6 PM" in said[-1] and all(s.isascii() for s in said)
 
@@ -118,7 +119,7 @@ def test_silence_repeats_the_question_then_ends(monkeypatch):
     monkeypatch.setattr(phone, "PATIENCE", 0.1)
     call, said, _, _ = ring(["silence"] * 3)
     assert call["handoff"] == "No answer"
-    assert said[1].startswith(phone.UNHEARD + "Press 1")
+    assert said[1].startswith(phone.WORDS["English"]["unheard"] + "Press 1")
 
 
 def test_final_full_stop_is_not_repeated():
@@ -134,7 +135,7 @@ def test_misheard_replies_are_asked_again():
                                  "4 PM"])
     assert call["details"] == {"problem": "Motor issue", "landmark": "Metro gate", "time": "4 PM"}
     assert steps == ["problem"] + ["landmark"] * 3 + ["time"] * 3
-    assert sum(s.startswith(phone.UNHEARD) for s in said) == 3 and call["step"] == "done"
+    assert sum(s.startswith(phone.WORDS["English"]["unheard"]) for s in said) == 3 and call["step"] == "done"
 
 
 def test_unclear_words_never_hide_a_safety_request():
@@ -162,17 +163,11 @@ def test_whole_reply_is_kept_with_a_pause_and_a_quiet_voice(voice, noise):
     assert not phone.SpeechFinder().feed(sound(0, 5))
 
 
-def test_hindi_request_stays_in_english_on_the_phone():
-    call, said, _, _ = ring(["1", "speak", "hang up"], ["Hindi mein baat kijiye"])
-    assert call["language"] == "English" and call["details"] == {}
-    assert any(s.startswith("Sorry, I can only speak English") and "appliance" in s for s in said)
-
-
 def test_opted_out_customer_is_not_restarted():
     app = create_app("memory")
     assert ring(["speak"], ["Do not call me again."], app=app)[0]["handoff"] == "Opt-out"
     call, said, _, _ = ring([], app=app)
-    assert said == [phone.OPTED_OUT] and call["handoff"] == "Opt-out"
+    assert said == [phone.WORDS["English"]["opted_out"]] and call["handoff"] == "Opt-out"
 
 
 def test_other_callers_and_addresses_are_refused():

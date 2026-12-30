@@ -5,6 +5,7 @@ problem, landmark and time, and `decision` builds the schedule. The other nodes 
 """
 import asyncio
 import re
+from unicodedata import normalize
 from datetime import datetime, timedelta
 from typing import TypedDict
 
@@ -49,6 +50,7 @@ class State(TypedDict, total=False):
     parsed: Interpretation | None
     prefix: str
     previous: dict[str, str]
+    phone: bool
 
 
 # These run before any model call, so safety and consent never depend on Groq.
@@ -57,13 +59,16 @@ OPT_OUT = re.compile(
     r"|\b(?:do not|don't|dont|never|stop) call(?:ing)?(?: (?:here|this number))?(?: (?:again|any ?more|ever))*$"
     r"|\b(?:remove|delete) (?:my|our|this) (?:phone )?number\b|\btake (?:me|my number) off\b"
     r"|\b(?:call|phone) (?:mat|na) (?:karo|karna|karein|kare|kijiye)\b|\b(?:mera )?number hata"
-    r"|(?:कॉल|फोन|फ़ोन) (?:मत|न|ना) (?:करो|करना|करें|कीजिए)|नंबर हटा|^opt out$")
+    r"|(?:कॉल|काल|फोन|फ़ोन) (?:मत|न|ना|नहीं) (?:करो|करना|करें|करे|करिए|करिये|कीजिए|कीजिये)|कॉल करना बंद"
+    r"|नंबर हटा|डोंट कॉल|^opt out$")
 URGENT = re.compile(
     r"\bburning\b|\bburnt (?:smell|odou?r)|\bsmells? (?:like |of )?(?:something )?burnt\b"
     r"|\b(?:sparks?|sparking|smoke|smoking|flames?)\b|\b(?:caught|catching|catches|on) fire\b"
     r"|\belectric(?:al)? shocks?\b|\b(?:got|gets?|gave|gives?|giving|getting) (?:me |us )?(?:an? )?shocks?\b(?! absorber)"
     r"|\belectrocut|\bjal(?:ne|i) ki (?:badbu|smell|boo)|\baag lag|\bdhua?an\b|\b(?:current|karant) (?:lag|maar)"
-    r"|जलने की (?:गंध|बदबू|बू)|आग लग|धुआँ|धुआं|चिंगारी|करंट (?:लग|मार)|बिजली का झटका")
+    r"|जलने की (?:गंध|बदबू|बू)|(?<![\u0900-\u097f])आग(?![\u0900-\u097f])|धुआँ|धुआं|धुँआ|धुंआ|चिंगारी"
+    r"|करंट (?:लग|मार|आ)|बिजली का झटका|शॉर्ट सर्किट|जलने जैसी|जल गया है"
+    r"|बर्निंग|स्मोक|स्पार्क|(?:शॉक|शाक) (?:लग|मार)")
 AWAY = re.compile(
     r"\b(?:won't|wont|will not|can't|cant|cannot|not going to|not gonna|may not|might not) be (?:at |in )?(?:my )?home\b"
     r"|\b(?:nobody|no one|no-one)(?: will| is going to|'ll)? be (?:at )?home\b|\bnot (?:at )?home tomorrow\b"
@@ -72,25 +77,27 @@ AWAY = re.compile(
 
 
 def command(text: str) -> str | None:
-    value = " ".join(text.casefold().replace("’", "'").translate(DIGITS).split()).strip(" .!?।")
+    value = " ".join(normalize("NFC", text).casefold().replace("’", "'").translate(DIGITS).split()).strip(" .!?।")
     if OPT_OUT.search(value):
         return "opt_out"
     if URGENT.search(value):
         return "urgent"
-    if value in {"human", "human agent", "talk to a human", "इंसान से बात करनी है", "इंसान से बात करा दो"} or re.search(
+    if value in {"human", "human agent", "talk to a human"} or re.search(
+        r"(?:इंसान|व्यक्ति|आदमी|एजेंट|मैनेजर|कर्मचारी|किसी|कस्टमर केयर) से (?:मेरी )?बात|"
         r"\b(?:speak|talk|connect me) (?:to|with) (?:a |an )?(?:person|human|agent)\b", value
     ):
         return "human"
     if value == "[no answer]":
         return "no_answer"
-    if re.search(r"\b(?:how much|repair cost|repair price|kitna kharcha|repair\b.*\bkitn[ai])\b|कितना खर्च", value):
+    if re.search(r"\b(?:how much|repair cost|repair price|kitna kharcha|repair\b.*\bkitn[ai])\b|(?:कितना|कितने का) खर्च"
+                 r"|(?:मरम्मत|रिपेयर|ठीक करने|ठीक कराने).*(?:कितन|खर्च)", value):
         return "cost"
     if AWAY.search(value):
         return "unavailable"
     for intent, pattern in (
-        ("cancel", r"2|cancel(?: (?:my |the )?(?:booking|appointment|visit))?|cancel kar do|रद्द कर दो"),
-        ("confirm", r"1|confirm(?: (?:my |the )?(?:booking|appointment|visit))?|yes|haan|हाँ|पक्का|confirm kar do"),
-        ("reschedule", r"3|reschedule(?: (?:my |the )?(?:booking|appointment|visit))?|change (?:the )?time|time badal do|समय बदल दो"),
+        ("cancel", r"2|cancel(?: (?:my |the )?(?:booking|appointment|visit))?|cancel kar do|(?:(?:बुकिंग|विज़िट|विजिट) )?(?:रद्द|कैंसिल) कर(?: दो| दीजिए| दीजिये| दें|ना है|नी है)"),
+        ("confirm", r"1|confirm(?: (?:my |the )?(?:booking|appointment|visit))?|yes|haan|(?:जी )?(?:हाँ|हां)(?: जी)?|पक्का|confirm kar do|(?:पुष्टि|कन्फर्म|कंफर्म) कर(?: दो| दीजिए| दीजिये| दें|ना है|नी है)"),
+        ("reschedule", r"3|reschedule(?: (?:my |the )?(?:booking|appointment|visit))?|change (?:the )?time|time badal do|(?:समय|टाइम) बदल(?: दो| दीजिए| दीजिये| दें|ना है|वाना है)|रीशेड्यूल(?: कर(?: दो| दीजिए| दें|ना है))?"),
     ):
         if re.fullmatch(r"(?:please )?(?:" + pattern + r")(?: please)?", value):
             return intent
@@ -202,7 +209,8 @@ def choose_slot(call, text, intent, slot, board):
     return intent
 
 
-VISIT_TIME = re.compile(r"\b(?:when|what time)\b.*\b(?:visit|appointment|booking|slot|technician|come|coming|arrive)\b", re.I)
+VISIT_TIME = re.compile(r"\b(?:when|what time)\b.*\b(?:visit|appointment|booking|slot|technician|come|coming|arrive)\b"
+                        r"|(?:कब|कितने बजे).*(?:आए|आओ|आएँ|आयें|आ रहे|है|होगी)|(?:विज़िट|विजिट|टेक्नीशियन|बुकिंग).*(?:कब|कितने बजे)", re.I)
 
 
 def after_booking(intent, text):
@@ -230,9 +238,9 @@ def build_agent(provider):
             intent = "incomplete"
         # Only an explicit reply to the immediately preceding offer can accept it.
         if call.suggested_hour is not None:
-            if re.fullmatch(r"(?:yes(?: please)?|that works|keep it|haan|हाँ|हां|ठीक है)[.!। ]*", text, re.I):
+            if re.fullmatch(r"(?:yes(?: please)?|that works|keep it|haan|(?:जी )?(?:हाँ|हां)(?: जी)?|जी|ठीक है)[.!। ]*", text, re.I):
                 intent = "accept_offer"
-            elif re.fullmatch(r"(?:no(?: thanks)?|nahi|नहीं)[.!। ]*", text, re.I):
+            elif re.fullmatch(r"(?:no(?: thanks)?|nahi|(?:जी )?नहीं)[.!। ]*", text, re.I):
                 intent = "decline_offer"
             if intent != "accept_offer":
                 call.suggested_hour = None
@@ -281,6 +289,8 @@ def build_agent(provider):
                     intent = "human"
                 elif choosing and call.offer_hours and intent in {"unavailable", "reschedule"} and not has_time(text):
                     intent = next_day(call, slot, board)
+        if state.get("phone") and not request:
+            language = call.language
         if language and (request or language != call.language):
             call.language = language
             call.source = "Requested" if request else "Detected"

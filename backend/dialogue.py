@@ -41,7 +41,7 @@ REQUEST = set((
     "please pls plz in to switch change back speak talk continue use prefer want language "
     "can could we you i would like me only let's lets respond reply rather now from on thanks "
     "mein mai main me se baat bol bolo boliye kijiye kije karo karein kar karna karni sakte hai hain chahiye kripya "
-    "में बात बोल बोलो बोलिए कीजिए करो करें कर करनी करना सकते हैं है कृपया मुझे चाहिए भाषा बदल दीजिए"
+    "प्लीज प्लीज़ में बात बोल बोलो बोलिए कीजिए करो करें कर करनी करना सकते हैं है कृपया मुझे चाहिए भाषा बदल दीजिए"
 ).split())
 HINDI = set((
     "namaste namaskar haan nahi nahin mera meri mere mujhe hum kal aap aapko tumko pata patha kya ghar paas wala wali "
@@ -74,7 +74,8 @@ ONLY_NO = re.compile(r"(?:no|nope|nah|nahin?|(?:जी )?नहीं)(?:[, ]+(?
 NOT_SUITED = re.compile(
     r"\b(?:none|neither)\b|\bsomething else\b|\bnot (?:good|suitable|possible|convenient|ok(?:ay)?)\b"
     r"|\b(?:don't|doesn't|do not|does not|won't|will not|can't|cannot) (?:suit|work|make)\b"
-    r"|\b(?:koi|dono|theek|thik)(?: bhi)? nahin?\b|(?:कोई|दोनों|ठीक)(?: भी)? नहीं", re.I)
+    r"|\b(?:koi|dono|theek|thik)(?: bhi)? nahin?\b|(?:कोई|दोनों|ठीक)(?: भी)? नहीं"
+    r"|\bnot tomorrow\b|\bkal nahin?\b|कल नहीं|नहीं (?:चलेगा|जमेगा|हो पाएगा)", re.I)
 
 
 def refuses(text: str) -> bool:
@@ -151,7 +152,7 @@ def has_time(text: str) -> bool:
         r"\b(?:[01]?\d|2[0-3])\s*(?:-|–|—|to|se|से|and)\s*(?:[01]?\d|2[0-3])\b|"
         r"(?:\b(?:0?[1-9]|1[0-2]|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das|gyarah|barah)"
         r"|एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस|ग्यारह|बारह)\s*(?:[ap]\.?m\b|baje\b|बजे|o['’]clock\b)"
-        r"|\bnoon\b|दोपहर बारह", value,
+        r"|\bnoon\b|दोपहर बारह|(?:ढाई|डेढ़) बजे", value,
     ))
 
 

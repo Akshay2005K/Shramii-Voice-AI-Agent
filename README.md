@@ -1,6 +1,6 @@
-# Shramii · Voice AI Agent
+# DoorStepAI · Voice AI Agent
 
-Shramii calls customers of a home appliance repair service to confirm tomorrow's visit, collects the repair details in Hindi or English, and builds the technician schedule. It is a text and browser voice simulation with fictional data. An [optional phone line](#optional-phone-line) places and answers real test calls through Exotel.
+DoorStepAI calls customers of a home appliance repair service to confirm tomorrow's visit, collects the repair details in Hindi or English, and builds the technician schedule. It is a text and browser voice simulation with fictional data. An [optional phone line](#optional-phone-line) places and answers real test calls through Exotel.
 
 | Brief | Where to look |
 | --- | --- |
@@ -12,7 +12,7 @@ Shramii calls customers of a home appliance repair service to confirm tomorrow's
 | Integration design | [docs/integration.md](docs/integration.md) |
 | Results for the 8 test cases | [docs/results.md](docs/results.md) |
 | 10 JSONL training samples | [docs/training.jsonl](docs/training.jsonl) |
-| 3 minute demo | [docs/Shramii-Demo.mp4](docs/Shramii-Demo.mp4) |
+| 3 minute demo | [docs/DoorStepAI-Demo.mp4](docs/DoorStepAI-Demo.mp4) |
 | Notes for the 20-minute review | [docs/review.md](docs/review.md) |
 
 LangSmith traces, public and with fictional data: [successful booking](https://aws.smith.langchain.com/public/0631f71d-ccc2-488b-83f9-fa8bf51bb9e6/r/f025c634-6ba2-4154-becd-81f69d1730e5?start_time=2026-12-30T14%3A12%3A08.061968Z) and [failed booking, no slot suited the customer](https://aws.smith.langchain.com/public/ac38be75-6a64-44d0-98cb-9459d0a23a32/r/5fa33509-0703-48ff-95e8-b6bc72377186?start_time=2026-12-30T14%3A12%3A10.758583Z). The second shows `BookingFailed` on purpose.
@@ -168,7 +168,7 @@ In the **Text** window, choose **Record with Groq**, speak, then **Finish & tran
 
 ## Optional phone line
 
-The **Call** button makes Shramii ring the customer and hold the same conversation by phone. The rest of the app works without it. The customers are fictional, so [backend/phone.py](backend/phone.py) only ever rings the one number in `PHONE_ALLOWED_CALLER`.
+The **Call** button makes DoorStepAI ring the customer and hold the same conversation by phone. The rest of the app works without it. The customers are fictional, so [backend/phone.py](backend/phone.py) only ever rings the one number in `PHONE_ALLOWED_CALLER`.
 
 1. Install [ngrok](https://ngrok.com/download/windows) and add its free authtoken.
 2. In `backend/.env`, set these. Never share them.
@@ -181,6 +181,7 @@ The **Call** button makes Shramii ring the customer and hold the same conversati
    | `EXOTEL_NUMBER` | Your Exotel number |
    | `EXOTEL_FLOW_ID` | The ID of the flow from step 4, under App Bazaar > My Apps |
    | `PHONE_LINK_SECRET` | The program prints this line on its first run. Saving it keeps the link the same. |
+   | `PHONE_ENGLISH_VOICE` | Optional. Another installed Windows voice for English, such as `Heera`. |
 
 3. Start the app, then run this in a second window from the repository root:
 
@@ -189,14 +190,16 @@ The **Call** button makes Shramii ring the customer and hold the same conversati
    ```
 
 4. In Exotel's App Bazaar, make a flow with **Voicebot**, then **Hangup**. Paste the printed `wss://` URL into Voicebot and save.
-5. Select an English-speaking customer and click **Call**. Answer your phone, press 1, 2 or 3 for the menu, then speak the problem, landmark and time after each beep. Shramii reads the time back, and 1 accepts it.
+5. Select a customer and click **Call**. The call uses their booking language. Answer your phone, press 1, 2 or 3 for the menu, then speak the problem, landmark and time after each beep. DoorStepAI reads the time back, and 1 accepts it.
 6. Once the visit is booked, ask up to three questions, such as "How much is the inspection?" Say "no", stay silent or hang up to finish.
+
+**For calls in Hindi**, install the free Windows voice once: press **Windows + Ctrl + N**, choose **Add legacy voices**, then **Add voices**, and pick **Hindi (India)**. Restart the computer, then run `python -m backend.voice` to list the voices and hear a Hindi sentence. Without it, English calls still work and **Call** explains what to install. Saying "Hindi please" or "English please" changes the language during a call. Other words don't, because an English word in a Hindi sentence is common.
 
 If Call is disabled, the reason is written below it. A busy or unanswered phone opens the **No answer** follow-up. If Exotel refuses the call, its reason is shown and the visit stays unchanged. A call restarts an unfinished text conversation once the customer answers.
 
 You can also assign the Exotel number to the flow and ring it yourself. Those calls are about Sanjay Prasad (SR-1008), or the visit given with `--visit`. Use `--app` if the app isn't on port 8000.
 
-Exotel streams the call audio through ngrok. Groq Whisper turns each reply into text, the existing `/api/calls` routes answer it, and the built-in Windows voice reads the answer in English. If a reply is silent or unclear, Shramii asks again. Questions work at any step and are answered from the [FAQ](#faq-and-price-list). If one after the booking has no answer there, it goes to **Reviews** and the booking stays confirmed. Hanging up before the booking, or three failed tries in a row, sends **No answer**. Only the phone program is public, behind a secret address, and it refuses other callers. Audio is not saved.
+Exotel streams the call audio through ngrok. Groq Whisper turns each reply into text, the existing `/api/calls` routes answer it, and a built-in Windows voice ([backend/voice.py](backend/voice.py)) reads the answer in the customer's language. If a reply is silent or unclear, DoorStepAI asks again. Questions work at any step and are answered from the [FAQ](#faq-and-price-list). If one after the booking has no answer there, it goes to **Reviews** and the booking stays confirmed. Hanging up before the booking, or three failed tries in a row, sends **No answer**. Only the phone program is public, behind a secret address, and it refuses other callers. Audio is not saved.
 
 ## API
 
